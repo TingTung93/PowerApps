@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Medical Supply - End-User Guide</title>
+<style>:root{--ink:#172033;--muted:#526071;--accent:#166534;--panel:#eefbf2;--line:#cbd5e1;--warn:#fff7ed}*{box-sizing:border-box}body{margin:0;font:16px/1.55 Arial;color:var(--ink);background:#f8fafc}main{max-width:980px;margin:auto;padding:40px;background:white}h1,h2,h3{line-height:1.2;color:#17452b}h1{margin-bottom:4px}h2{margin-top:36px;border-bottom:2px solid var(--line);padding-bottom:6px}nav,.note,.warning{padding:16px 20px;border-radius:8px;margin:18px 0}nav,.note{background:var(--panel)}.warning{background:var(--warn);border-left:5px solid #c2410c}table{width:100%;border-collapse:collapse;margin:14px 0}th,td{border:1px solid var(--line);padding:10px;text-align:left;vertical-align:top}th{background:#f1f5f9}.muted{color:var(--muted)}li{margin:.35em 0}@media print{body{background:white;font-size:11pt}main{max-width:none;padding:0}nav{display:none}h2{break-after:avoid}table,.note,.warning{break-inside:avoid}}</style></head>
+<body><main>
+<h1>Medical Supply</h1>
+<p class="muted">End-user guide · For receiving, inventory, counting, picking, and issuing supplies</p>
+<div class="warning"><strong>Local clinical and inventory policy controls.</strong> This software does not replace clinical judgment, product labeling, recall procedures, or your organization’s approved SOP. Never issue an item when identity, status, lot, or expiry is uncertain.</div>
+<nav><strong>Contents:</strong> First start · Receiving · Picking/issuing · Counts · Screen reference · Exceptions · Records and support</nav>
+
+<h2>1. Before you begin</h2>
+<ul><li>Use your own Windows account; never share operator credentials.</li><li>Confirm the approved shared OneDrive folder is available and set to <strong>Always keep on this device</strong>.</li><li>Connect the scanner and confirm the work area and storage location.</li><li>Follow facility rules for damaged, recalled, expired, quarantined, or temperature-sensitive supplies.</li></ul>
+
+<h2>2. First-time onboarding</h2>
+<ol><li>Open Medical Supply. The application identifies your Windows account.</li><li>Enter your required plain-language operator name for the audit record.</li><li>Verify the Windows account and shared location, then save.</li><li>Complete the feature walkthrough or skip it. The operator name cannot be skipped.</li></ol>
+<div class="note">The shared ledger keeps separate onboarding status for every Windows account, so another user of the same OneDrive application does not invalidate your setup.</div>
+
+<h2>3. Receive stock</h2>
+<ol><li>Open <strong>Receive Stock</strong> and choose the approved receiving mode.</li><li>Scan the product identifier. Review mode provides additional confirmation; rapid mode should be used only when your SOP permits it.</li><li>Confirm product, quantity, lot, expiry, and location where applicable.</li><li>If the product is unknown, use <strong>Product Registration</strong> and verify details against the physical label.</li><li>Submit the receipt and wait for the accepted on-screen result.</li><li>If individual units need internal labels, use the split-label workflow according to site policy.</li></ol>
+
+<h2>4. Pick or issue stock</h2>
+<ol><li>Open <strong>Pick / Issue</strong>.</li><li>Scan the item and confirm its product, lot, expiry, available quantity, and location.</li><li>Enter or confirm the quantity and required destination/reason fields.</li><li>Review expiry, recall, quarantine, and availability warnings.</li><li>Submit once and wait for the accepted on-screen result before moving or issuing stock.</li></ol>
+<div class="warning"><strong>A scanner beep is not proof of a completed transaction.</strong> Always verify the application result. Stop if the physical item and screen do not agree.</div>
+
+<h2>5. Batch scanning and inventory counts</h2>
+<h3>Batch scanner</h3>
+<ol><li>Choose the correct batch action and location.</li><li>Scan one item at a time, watching the result and totals.</li><li>Review exceptions before committing or closing the batch.</li></ol>
+<h3>Inventory count</h3>
+<ol><li>Open <strong>Inventory Count</strong> and confirm the count scope.</li><li>Count and scan according to your site’s blind-count or visible-count policy.</li><li>Record discrepancies; do not alter ledger files or invent offsetting transactions.</li><li>Have the required reviewer approve or reconcile variances.</li><li>Use the paper count ledger only under the approved downtime or verification procedure.</li></ol>
+
+<h2>6. Screen reference</h2>
+<table><thead><tr><th>Area</th><th>Use it for</th></tr></thead><tbody>
+<tr><td>Operations dashboard</td><td>See common work and items requiring attention.</td></tr>
+<tr><td>Receive Stock</td><td>Add incoming supplies using rapid or review workflows.</td></tr>
+<tr><td>Pick / Issue</td><td>Remove or issue stock with traceable transaction details.</td></tr>
+<tr><td>Batch Scanner</td><td>Process a controlled group of scans efficiently.</td></tr>
+<tr><td>Inventory</td><td>Search current stock, lots, expiry, quantities, and locations.</td></tr>
+<tr><td>Archive</td><td>Review historical records retained by the application.</td></tr>
+<tr><td>Inventory Count</td><td>Perform and reconcile physical counts.</td></tr>
+<tr><td>Management</td><td>Review administrative inventory functions permitted by role.</td></tr>
+<tr><td>Product Registration</td><td>Register an unknown product from verified label information.</td></tr>
+<tr><td>Paper Count Ledger</td><td>Print or use the approved paper count record.</td></tr>
+<tr><td>Settings / Diagnostics</td><td>Review configuration or gather support information.</td></tr>
+</tbody></table>
+
+<h2>7. Warnings and exceptions</h2>
+<table><thead><tr><th>Condition</th><th>Action</th></tr></thead><tbody>
+<tr><td>Unknown product</td><td>Compare the identifier and label. Register only with verified details and required approval.</td></tr>
+<tr><td>Expired, recalled, damaged, or quarantined item</td><td>Do not issue. Segregate and follow the facility escalation/disposition SOP.</td></tr>
+<tr><td>Insufficient quantity or conflicting removal</td><td>Stop, recount the physical stock, and escalate. Simultaneous offline removals may require reconciliation.</td></tr>
+<tr><td>Pending or unreadable event</td><td>Stop affected reporting or stock-changing work and contact support.</td></tr>
+<tr><td>Shared folder unavailable</td><td>Use only the approved downtime procedure; restore the shared location before normal work resumes.</td></tr>
+<tr><td>Scanner combines or drops characters</td><td>Stop batch work, calibrate the scanner in Settings, and verify prior entries.</td></tr>
+</tbody></table>
+
+<h2>8. End-of-shift check</h2>
+<ol><li>Review pending work, exceptions, and transaction totals.</li><li>Reconcile physical stock or count paperwork required by your SOP.</li><li>Confirm no unresolved warning is being treated as a completed transaction.</li><li>Close normally and allow OneDrive to finish syncing.</li></ol>
+
+<h2>9. Records and support</h2>
+<p>The application uses append-only shared records. Never edit, rename, or delete ledger files. Before contacting support, record the time, operator/Windows account, device, screen, product identifier, lot if relevant, exact message, and sync status. Do not transmit patient, recipient, or sensitive inventory information through unapproved channels.</p>
+<p><strong>Local support:</strong> ____________________ &nbsp; <strong>Inventory lead:</strong> ____________________ &nbsp; <strong>Approved SOP:</strong> ____________________</p>
+</main></body></html>

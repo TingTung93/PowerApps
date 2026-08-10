@@ -120,5 +120,7 @@ Copy-Item -LiteralPath (Join-Path $projectRoot "run-commercial-tracking.cmd") -D
 Copy-Item -LiteralPath (Join-Path $projectRoot "TESTING.md") -Destination $dist
 Copy-Item -LiteralPath (Join-Path $projectRoot "RELEASE_NOTES.md") -Destination $dist
 Copy-Item -LiteralPath (Join-Path $projectRoot "README.md") -Destination $dist
+Copy-Item -LiteralPath (Join-Path $projectRoot "END-USER-GUIDE.html") -Destination $dist
+Copy-Item -LiteralPath (Join-Path $projectRoot "SOP-TEMPLATE.html") -Destination $dist
 Copy-Item -LiteralPath (Join-Path $projectRoot "qualification") -Destination $dist -Recurse
 Write-Host "Built: $jar"

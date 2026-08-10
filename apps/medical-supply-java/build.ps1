@@ -90,7 +90,7 @@ if (-not $jarTool) { throw "Could not locate the JDK 'jar' tool. Set JAVA_HOME t
 & $jarTool cfm $jar $manifest -C $classes .
 if ($LASTEXITCODE -ne 0) { throw "JAR packaging failed." }
 Copy-Item -LiteralPath (Join-Path $projectRoot "run-medical-supply.cmd") -Destination $dist
-foreach ($doc in @("README.md", "TESTING.md", "RELEASE_NOTES.md")) {
+foreach ($doc in @("README.md", "TESTING.md", "RELEASE_NOTES.md", "END-USER-GUIDE.html", "SOP-TEMPLATE.html")) {
     $p = Join-Path $projectRoot $doc
     if (Test-Path $p) { Copy-Item -LiteralPath $p -Destination $dist }
 }

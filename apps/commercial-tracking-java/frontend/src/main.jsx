@@ -324,9 +324,61 @@ function App() {
 
 function FirstRunOnboarding({ state, refresh }) {
   const slides = [
-    ['Receive and release packages', 'Receive Packages captures carrier labels into the shared audit trail. Release Packages requires recipient details before custody is transferred.'],
-    ['Review work and exceptions', 'Current Session shows this operator’s work. Package History, Recipients, and Attention Needed help resolve assignments, duplicates, and synchronization conflicts.'],
-    ['Finish with manifests and reports', 'Manifests finalize a reviewed package group. Reports export operational history, while Diagnostics shows workstation, synchronization, and audit health.']
+    {
+      section: 'Operations', title: 'Receive Packages', when: 'Use this screen when a package arrives.',
+      steps: ['Check that the receiving location is correct.', 'Scan one package label.', 'Wait for the screen to say the scan was accepted before scanning the next package.'],
+      remember: 'A scanner beep only means the scanner read something. The message on the screen tells you whether the package was saved.'
+    },
+    {
+      section: 'Operations', title: 'Release Packages', when: 'Use this screen when you hand a package to a person or department.',
+      steps: ['Choose or type the recipient first.', 'Check the person’s identity using your workplace rules.', 'Scan the package and wait for the accepted message before handing it over.'],
+      remember: 'If the package or recipient on the screen is wrong, stop and do not hand over the package.'
+    },
+    {
+      section: 'Operations', title: 'Current Session', when: 'Use this screen to check the work you have done since you opened the app.',
+      steps: ['Compare the list with the packages in front of you.', 'Open a row if you need to see more details.', 'Choose Finish Session when the list is correct. The app may ask you to make a manifest.'],
+      remember: 'Finish your session before you leave the workstation or change operators.'
+    },
+    {
+      section: 'Accountability', title: 'Package History', when: 'Use this screen to find a package and see what has happened to it.',
+      steps: ['Search by tracking number or other information shown on the label.', 'Select the package to see its full history.', 'Check the latest status, location, and recipient.'],
+      remember: 'History is a record of what happened. Do not try to change the shared files yourself.'
+    },
+    {
+      section: 'Accountability', title: 'Recipients', when: 'Use this screen to assign waiting packages and manage saved recipient names.',
+      steps: ['Select one or more packages that need a recipient.', 'Choose a saved person or department, or enter a new one.', 'Review the selection before you save it.'],
+      remember: 'Assigning a recipient does not release the package. Use Release Packages for the handoff.'
+    },
+    {
+      section: 'Accountability', title: 'Manifests', when: 'Use this screen to make a checked list of packages received or handed over.',
+      steps: ['Choose the correct type of manifest.', 'Review every package in the list.', 'Finish the manifest, then print or reprint it if your workplace requires a copy.'],
+      remember: 'Only finish a manifest after the on-screen list matches the packages or handoffs it covers.'
+    },
+    {
+      section: 'Accountability', title: 'Reports', when: 'Use this screen when you need a summary for a day, week, month, or date range.',
+      steps: ['Choose the time period.', 'Choose the file type requested by your workplace.', 'Create the report and save it only in an approved location.'],
+      remember: 'Reports may contain package and recipient information. Share them only with approved people.'
+    },
+    {
+      section: 'Accountability', title: 'Attention', when: 'Use this screen when the app shows an orange warning or says that something needs attention.',
+      steps: ['Read the message and find the affected package.', 'Retry a pending save only when the shared folder is available.', 'Ask a supervisor or support person to handle a conflict or unreadable record.'],
+      remember: 'Do not treat a warning as completed work. Resolve it or report it before ending your shift.'
+    },
+    {
+      section: 'Administration', title: 'Settings', when: 'Use this screen to check your name, shared folder, locations, and scanner setup.',
+      steps: ['Make sure your displayed name and Windows account are correct.', 'Use the guided scanner test if scans arrive broken or incomplete.', 'Change shared settings only if your workplace has authorized you.'],
+      remember: 'Shared settings affect other workstations too. Ask an administrator when you are unsure.'
+    },
+    {
+      section: 'Administration', title: 'Diagnostics', when: 'Use this screen when a support person asks for information about the app or shared folder.',
+      steps: ['Check the workstation and shared-folder information.', 'Export the safe support report when requested.', 'Rebuild local data only when support tells you to do so.'],
+      remember: 'This is a support screen. Most daily work does not require it.'
+    },
+    {
+      section: 'Application menu', title: 'Menu and Exit', when: 'Use the three-dot menu at the top right to open support tools or close the app.',
+      steps: ['Choose Diagnostics when support asks you to.', 'Choose Exit application when your work is complete.', 'Wait for OneDrive to finish syncing before you sign out of Windows.'],
+      remember: 'Close the app normally. Do not turn off the computer while work is still being saved.'
+    }
   ]
   const [registered, setRegistered] = useState(state.identityRegistered)
   const [name, setName] = useState(state.actorDisplayName || '')
@@ -344,23 +396,36 @@ function FirstRunOnboarding({ state, refresh }) {
     catch (e) { setError(e.message) } finally { setBusy(false) }
   }
   return <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'grid', placeItems: 'center', p: 2 }}>
-    <Card sx={{ width: '100%', maxWidth: 680 }}><CardContent sx={{ p: { xs: 3, sm: 5 } }}>
+    <Card sx={{ width: '100%', maxWidth: 760 }}><CardContent sx={{ p: { xs: 3, sm: 5 } }}>
       <Typography variant="overline" color="primary">First-time setup</Typography><Typography variant="h4" gutterBottom>Welcome to Commercial Tracking</Typography>
       {!registered ? <Stack spacing={2}>
-        <Alert severity="info">Windows account <b>{state.actor}</b> was detected. Enter the plain-language name coworkers should see. This required association is stored only in this Windows user’s local application configuration.</Alert>
+        <Alert severity="info">You are signed in to Windows as <b>{state.actor}</b>. Enter the name your coworkers know you by. The app keeps this name with your Windows account in the team’s shared user list.</Alert>
         <TextField autoFocus required label="Your name" value={name} inputProps={{ maxLength: 120 }} onChange={e => setName(e.target.value)}
-          helperText="Example: Jordan Smith. The Windows account remains the durable audit identity." />
+          helperText="Example: Jordan Smith. This name will appear in package history and reports." />
         {error && <Alert severity="error">{error}</Alert>}
         <Button size="large" variant="contained" disabled={busy || name.trim().length < 2} onClick={register}>Save name and continue</Button>
       </Stack> : <Stack spacing={3}>
-        <Box><Chip label={`Step ${step + 1} of ${slides.length}`} size="small" color="primary" /><Typography variant="h5" sx={{ mt: 2 }}>{slides[step][0]}</Typography>
-          <Typography color="text.secondary" sx={{ mt: 1, fontSize: '1.05rem' }}>{slides[step][1]}</Typography></Box>
+        <Box aria-label={`Walkthrough step ${step + 1} of ${slides.length}`}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+            <Chip label={`Screen ${step + 1} of ${slides.length}`} size="small" color="primary" />
+            <Typography variant="body2" color="text.secondary">Find it under: {slides[step].section}</Typography>
+          </Stack>
+          <Box sx={{ height: 8, bgcolor: 'action.hover', borderRadius: 4, mt: 2, overflow: 'hidden' }} aria-hidden="true">
+            <Box sx={{ width: `${((step + 1) / slides.length) * 100}%`, height: '100%', bgcolor: 'primary.main' }} />
+          </Box>
+          <Typography variant="h5" sx={{ mt: 2 }}>{slides[step].title}</Typography>
+          <Typography sx={{ mt: 1, fontSize: '1.05rem', fontWeight: 500 }}>{slides[step].when}</Typography>
+          <Box component="ol" sx={{ mt: 2, mb: 2, pl: 3 }}>
+            {slides[step].steps.map(item => <Typography component="li" key={item} sx={{ mb: 1 }}>{item}</Typography>)}
+          </Box>
+          <Alert severity="info" icon={false}><strong>Remember:</strong> {slides[step].remember}</Alert>
+        </Box>
         {error && <Alert severity="error">{error}</Alert>}
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="space-between">
-          <Button disabled={busy} onClick={finish}>Skip walkthrough</Button><Stack direction="row" spacing={1}>
+          <Button disabled={busy} onClick={finish}>Skip the rest</Button><Stack direction="row" spacing={1} justifyContent="flex-end">
             {step > 0 && <Button disabled={busy} onClick={() => setStep(step - 1)}>Back</Button>}
-            {step < slides.length - 1 ? <Button variant="contained" onClick={() => setStep(step + 1)}>Next</Button>
-              : <Button variant="contained" disabled={busy} onClick={finish}>Start using Commercial Tracking</Button>}
+            {step < slides.length - 1 ? <Button variant="contained" onClick={() => setStep(step + 1)}>Next screen</Button>
+              : <Button variant="contained" disabled={busy} onClick={finish}>Finish and open Receive Packages</Button>}
           </Stack>
         </Stack>
       </Stack>}

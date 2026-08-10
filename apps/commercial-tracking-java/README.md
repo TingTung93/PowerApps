@@ -10,6 +10,13 @@ Portable Java 8-compatible release candidate for package receiving and release u
 
 The default interface is a precompiled React/Material UI application served by Java over a loopback-only HTTP endpoint. React, MUI, fonts, icons, CSS, and JavaScript are embedded in the JAR. Test workstations need only Java 8 and an existing modern browser; Node and npm are development-time tools only.
 
+## End-user help
+
+- [End-user guide](END-USER-GUIDE.html) — printable first-start, receiving, release, scanner, exception, and support instructions.
+- [SOP template](SOP-TEMPLATE.html) — an editable browser document that sites can copy, customize, approve, and print to PDF.
+
+Operator quick start: sign in with your own Windows account, ensure the approved OneDrive folder is locally available, launch `run-commercial-tracking.cmd`, enter the required readable operator name, and complete or skip the walkthrough. Confirm every scan from the application result—not only the scanner beep—and resolve Attention items before ending the session.
+
 ## Build
 
 Requirements:

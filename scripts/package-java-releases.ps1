@@ -65,7 +65,7 @@ function New-AppRelease {
     & (Join-Path $projectRoot 'build.ps1') @buildArgs | Out-Host
 
     $dist = Join-Path $projectRoot 'dist-release'
-    foreach ($required in @($JarName, $LauncherName, 'README.md', 'RELEASE_NOTES.md')) {
+    foreach ($required in @($JarName, $LauncherName, 'README.md', 'RELEASE_NOTES.md', 'END-USER-GUIDE.html', 'SOP-TEMPLATE.html')) {
         if (-not (Test-Path -LiteralPath (Join-Path $dist $required))) {
             throw "Build did not produce required artifact: $required"
         }
@@ -81,14 +81,17 @@ function New-AppRelease {
     Copy-Item -LiteralPath (Join-Path $dist $JarName) -Destination $workstation
     Copy-Item -LiteralPath (Join-Path $dist $LauncherName) -Destination $workstation
     Copy-Item -LiteralPath (Join-Path $dist 'RELEASE_NOTES.md') -Destination $workstation
+    Copy-Item -LiteralPath (Join-Path $dist 'END-USER-GUIDE.html') -Destination $workstation
+    Copy-Item -LiteralPath (Join-Path $dist 'SOP-TEMPLATE.html') -Destination $workstation
     Write-Utf8File (Join-Path $workstation 'START-HERE.txt') @(
         "$Name $Version"
         "Release channel: $Channel"
         ""
         "1. Extract this entire ZIP to a local folder."
-        "2. Confirm Java 8 or newer is installed: java -version"
-        "3. Double-click $LauncherName."
-        "4. On first run, select the approved synchronized data folder."
+        "2. Open END-USER-GUIDE.html in a browser and review your local SOP."
+        "3. Confirm Java 8 or newer is installed: java -version"
+        "4. Double-click $LauncherName."
+        "5. On first run, select the approved synchronized data folder and complete onboarding."
         ""
         "Keep the JAR and launcher together. Do not run the application inside the ZIP."
         "For support, provide the application name, version, and this folder location."
@@ -100,7 +103,7 @@ function New-AppRelease {
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $workstationZip).Hash.ToLowerInvariant()
     Write-Utf8File "$workstationZip.sha256" @("$hash  $([IO.Path]::GetFileName($workstationZip))")
     Copy-Item -LiteralPath $workstationZip, "$workstationZip.sha256" -Destination (Join-Path $deployment 'workstation-package')
-    Copy-Item -LiteralPath (Join-Path $dist 'README.md'), (Join-Path $dist 'RELEASE_NOTES.md') -Destination (Join-Path $deployment 'documentation')
+    Copy-Item -LiteralPath (Join-Path $dist 'README.md'), (Join-Path $dist 'RELEASE_NOTES.md'), (Join-Path $dist 'END-USER-GUIDE.html'), (Join-Path $dist 'SOP-TEMPLATE.html') -Destination (Join-Path $deployment 'documentation')
     foreach ($optional in @('TESTING.md', 'qualification')) {
         $source = Join-Path $dist $optional
         if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination (Join-Path $deployment 'documentation') -Recurse }

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Commercial Tracking - End-User Guide</title>
+  <style>
+    :root { color-scheme: light; --ink:#172033; --muted:#526071; --accent:#155e75; --panel:#eef7f8; --line:#cbd5e1; --warn:#fff7ed; }
+    * { box-sizing:border-box; } body { margin:0; font:16px/1.55 Arial, sans-serif; color:var(--ink); background:#f8fafc; }
+    main { max-width:980px; margin:auto; padding:40px; background:white; } h1,h2,h3 { line-height:1.2; color:#123047; }
+    h1 { margin-bottom:4px; } h2 { margin-top:36px; border-bottom:2px solid var(--line); padding-bottom:6px; }
+    nav,.note,.warning { padding:16px 20px; border-radius:8px; margin:18px 0; } nav,.note { background:var(--panel); } .warning { background:var(--warn); border-left:5px solid #c2410c; }
+    table { width:100%; border-collapse:collapse; margin:14px 0; } th,td { border:1px solid var(--line); padding:10px; text-align:left; vertical-align:top; } th { background:#f1f5f9; }
+    code { background:#f1f5f9; padding:2px 5px; } .muted { color:var(--muted); } li { margin:.35em 0; }
+    @media print { body { background:white; font-size:11pt; } main { max-width:none; padding:0; } nav { display:none; } h2 { break-after:avoid; } table,.note,.warning { break-inside:avoid; } }
+  </style>
+</head>
+<body><main>
+  <h1>Commercial Tracking</h1>
+  <p class="muted">End-user guide · For receiving, custody, release, and reporting workflows</p>
+  <div class="warning"><strong>Local procedure controls.</strong> Use this guide with your organization’s approved SOP. Do not edit or delete files in the shared data folders.</div>
+  <nav><strong>Contents:</strong> First start · Daily workflow · Screen reference · Exceptions · Records and support</nav>
+
+  <h2>1. Before you begin</h2>
+  <ul>
+    <li>Sign in to Windows with your own account. Do not share a Windows login.</li>
+    <li>Confirm the shared OneDrive folder is available and set to <strong>Always keep on this device</strong>.</li>
+    <li>Connect the barcode scanner before opening the application, if one is used.</li>
+    <li>Know the approved receiving location, release rules, and escalation contact for your site.</li>
+  </ul>
+
+  <h2>2. First-time onboarding</h2>
+  <ol>
+    <li>Open Commercial Tracking. The application identifies your Windows account.</li>
+    <li>Enter the plain-language operator name that should appear in audit records. This is required.</li>
+    <li>Review the Windows account and shared data location, then save.</li>
+    <li>Complete the walkthrough, or choose <strong>Skip walkthrough</strong>. You can still use this guide later.</li>
+  </ol>
+  <div class="note">Onboarding is stored in the shared user ledger. Another operator opening the same OneDrive copy will receive their own onboarding record; your record is not replaced.</div>
+
+  <h2>3. Receive packages</h2>
+  <ol>
+    <li>Open <strong>Operations → Receive Packages</strong>.</li>
+    <li>Confirm the receiving location shown on screen.</li>
+    <li>Scan the package barcode. If scanning is unavailable, use the approved manual-entry method.</li>
+    <li>Confirm the accepted result before moving the package. Do not repeatedly scan while a result is pending.</li>
+    <li>Continue until all packages are listed in the current session.</li>
+    <li>Open <strong>Current Session</strong>, reconcile the physical packages to the screen, and finish the session.</li>
+    <li>If prompted, create or complete the inbound manifest according to local procedure.</li>
+  </ol>
+
+  <h2>4. Release packages</h2>
+  <ol>
+    <li>Open <strong>Operations → Release Packages</strong>.</li>
+    <li>Select or enter the recipient before scanning.</li>
+    <li>Verify the recipient using your site’s identity-check procedure.</li>
+    <li>Scan each package and confirm that the screen shows the expected package and recipient.</li>
+    <li>Resolve any warning before handing over the package.</li>
+    <li>Finish the session and produce a custody manifest when required.</li>
+  </ol>
+  <div class="warning"><strong>Never infer success from the scanner beep alone.</strong> The application’s accepted result is the authoritative confirmation.</div>
+
+  <h2>5. Screen reference</h2>
+  <table>
+    <thead><tr><th>Area</th><th>Use it for</th></tr></thead>
+    <tbody>
+      <tr><td>Receive Packages</td><td>Record incoming packages at a confirmed location.</td></tr>
+      <tr><td>Release Packages</td><td>Assign and release packages to a verified recipient.</td></tr>
+      <tr><td>Current Session</td><td>Review scans, reconcile work, and finish the active session.</td></tr>
+      <tr><td>Package History</td><td>Search the append-only history for a package.</td></tr>
+      <tr><td>Recipients</td><td>Maintain the address book and perform approved recipient assignments.</td></tr>
+      <tr><td>Manifests</td><td>Create, verify, and reprint inbound or custody manifests.</td></tr>
+      <tr><td>Reports</td><td>Create day, week, month, or custom-range PDF, HTML, or CSV reports.</td></tr>
+      <tr><td>Attention</td><td>Resolve conflicts, unreadable records, and pending retries.</td></tr>
+      <tr><td>Settings</td><td>Review operator, account, device, shared-root, and scanner settings.</td></tr>
+      <tr><td>Diagnostics</td><td>Provide support information or rebuild the local projection when directed.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>6. Scanner habits</h2>
+  <ul>
+    <li>Keep the cursor in the scan field and scan one barcode at a time.</li>
+    <li>Wait for the on-screen accepted, duplicate, or error result.</li>
+    <li>If characters are missing or two scans combine, stop and use scanner calibration in Settings.</li>
+    <li>Use manual entry only when permitted, and double-check every character.</li>
+  </ul>
+
+  <h2>7. Warnings and exceptions</h2>
+  <table>
+    <thead><tr><th>What you see</th><th>What to do</th></tr></thead>
+    <tbody>
+      <tr><td>Duplicate or already released</td><td>Stop. Check Package History and the physical label. Do not create a replacement record to hide the warning.</td></tr>
+      <tr><td>Pending retry</td><td>Keep the app open and OneDrive available. Use Attention to retry when instructed.</td></tr>
+      <tr><td>Conflict or unreadable event</td><td>Stop the affected transaction and contact the designated supervisor or support contact.</td></tr>
+      <tr><td>Shared folder unavailable</td><td>Do not continue custody-changing work. Restore the approved shared location first.</td></tr>
+      <tr><td>Wrong recipient or package</td><td>Do not hand over the package. Follow the local correction/escalation SOP; never edit ledger files.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>8. End-of-session check</h2>
+  <ol>
+    <li>Reconcile physical packages, screen totals, and any required manifest.</li>
+    <li>Confirm there are no unresolved items in <strong>Attention</strong>.</li>
+    <li>Save or print reports only to approved locations.</li>
+    <li>Close the application normally and allow OneDrive to finish syncing.</li>
+  </ol>
+
+  <h2>9. Getting help</h2>
+  <p>Before contacting support, record the time, your Windows account, device name, screen, package barcode, exact message, and whether OneDrive was connected. Use <strong>Diagnostics</strong> only as directed. Do not send package or recipient information through unapproved channels.</p>
+  <p><strong>Local support:</strong> ____________________ &nbsp; <strong>Supervisor:</strong> ____________________ &nbsp; <strong>SOP:</strong> ____________________</p>
+</main></body></html>
