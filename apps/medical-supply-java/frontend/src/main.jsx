@@ -3,10 +3,11 @@ import { createRoot } from 'react-dom/client'
 import {
   Alert, AppBar, Box, Button, Card, CardContent, Chip, CssBaseline, Dialog, DialogActions,
   DialogContent, DialogTitle, Divider, Drawer,
+  IconButton,
   FormControl, FormControlLabel, InputLabel, List, ListItemButton, ListItemIcon, ListItemText,
   MenuItem, Select, Snackbar, Stack,
   Switch, Table, TableBody, TableCell, TableHead, TablePagination, TableRow,
-  TextField, ThemeProvider, Toolbar, Typography
+  TextField, ThemeProvider, Toolbar, Typography, useMediaQuery
 } from '@mui/material'
 import DashboardRounded from '@mui/icons-material/DashboardRounded'
 import QrCodeScannerRounded from '@mui/icons-material/QrCodeScannerRounded'
@@ -21,6 +22,8 @@ import FolderRounded from '@mui/icons-material/FolderRounded'
 import DownloadRounded from '@mui/icons-material/DownloadRounded'
 import PlaylistAddCheckRounded from '@mui/icons-material/PlaylistAddCheckRounded'
 import RestoreRounded from '@mui/icons-material/RestoreRounded'
+import MenuRounded from '@mui/icons-material/MenuRounded'
+import OutputRounded from '@mui/icons-material/OutputRounded'
 import '@fontsource/roboto/400.css'
 import '@fontsource/roboto/500.css'
 import '@fontsource/roboto/700.css'
@@ -43,6 +46,7 @@ class AppErrorBoundary extends React.Component {
 const NAV = [
   ['dashboard', 'Dashboard', <DashboardRounded />],
   ['scan', 'Receive stock', <QrCodeScannerRounded />],
+  ['issue', 'Pick / issue', <OutputRounded />],
   ['batch', 'Batch scanner', <PlaylistAddCheckRounded />],
   ['inventory', 'Inventory', <Inventory2Rounded />],
   ['archive', 'Archive', <RestoreRounded />],
@@ -64,6 +68,8 @@ function expiryColor(iso) {
 }
 
 function App() {
+  const compact = useMediaQuery(theme.breakpoints.down('md'))
+  const [drawerOpen, setDrawerOpen] = useState(false)
   const [view, setView] = useState('dashboard')
   const [state, setState] = useState(null)
   const [notices, setNotices] = useState([])
@@ -115,6 +121,7 @@ function App() {
       <AppBar className="app-chrome" position="fixed" elevation={0}
         sx={{ zIndex: t => t.zIndex.drawer + 1 }}>
         <Toolbar sx={{ gap: 2 }}>
+          {compact && <IconButton color="inherit" aria-label="Open navigation" onClick={() => setDrawerOpen(true)}><MenuRounded /></IconButton>}
           <Box sx={{ flexGrow: 1 }}>
             <Typography variant="h6" fontWeight={700}>Medical Supply Tracking</Typography>
             <Typography variant="caption" sx={{ opacity: .82 }}>
@@ -124,14 +131,15 @@ function App() {
           {state?.configured && <Chip label="Shared store connected" color="success" size="small" />}
         </Toolbar>
       </AppBar>
-      <Drawer className="app-chrome" variant="permanent" sx={{ width: DRAWER, '& .MuiDrawer-paper': {
+      <Drawer className="app-chrome" variant={compact ? 'temporary' : 'permanent'} open={!compact || drawerOpen}
+        onClose={() => setDrawerOpen(false)} sx={{ width: DRAWER, '& .MuiDrawer-paper': {
         width: DRAWER, borderRightColor: 'divider', backgroundImage: 'none'
       } }}>
         <Toolbar />
         <Typography variant="overline" color="text.secondary" sx={{ px: 2.5, pt: 2 }}>Workspaces</Typography>
         <List sx={{ px: 1 }}>
           {NAV.map(([key, label, icon]) => (
-            <ListItemButton key={key} selected={view === key} onClick={() => navigate(key)}
+            <ListItemButton key={key} selected={view === key} onClick={() => { navigate(key); if (compact) setDrawerOpen(false) }}
               sx={{ borderRadius: 1.5, mb: .5 }}>
               <ListItemIcon>{icon}</ListItemIcon>
               <ListItemText primary={label} />
@@ -146,7 +154,7 @@ function App() {
           </Typography>
         </Box>
       </Drawer>
-      <Box component="main" aria-busy={busy} sx={{ ml: `${DRAWER}px`, p: { xs: 2, md: 3 }, mt: 8,
+      <Box component="main" aria-busy={busy} sx={{ ml: compact ? 0 : `${DRAWER}px`, p: { xs: 2, md: 3 }, mt: 8,
         minHeight: '100vh', '@media print': { ml: 0, p: 0, mt: 0 } }}>
         <Box component="fieldset" disabled={busy} sx={{ maxWidth: 1440, mx: 'auto', border: 0, p: 0, m: 0, minWidth: 0 }}>
         {state?.configured && !state.trailComplete && <Alert severity="error" sx={{ mb: 2 }}>
@@ -159,6 +167,7 @@ function App() {
           : {
               dashboard: <Dashboard state={state} run={run} setView={navigate} />,
               scan: <Scan state={state} run={run} refresh={refresh} setToast={notify} />,
+              issue: <Issue state={state} refresh={refresh} setToast={notify} />,
               batch: <BatchScanner refresh={refresh} setToast={notify} setView={navigate} />,
               inventory: <Inventory state={state} run={run} />,
               archive: <Archive state={state} run={run} />,
@@ -304,181 +313,154 @@ function Dashboard({ state, run, setView }) {
   )
 }
 
-function Scan({ state, run, refresh, setToast }) {
+function Scan({ state, refresh, setToast }) {
   const scanner = state.settings || {}
-  const [raw, setRaw] = useState('')
-  const [supplemental, setSupplemental] = useState('')
+  const [mode, setMode] = useState(() => sessionStorage.getItem('medsupply.receiveMode') || 'rapid')
+  const [separate, setSeparate] = useState(false)
+  const [capture, setCapture] = useState('')
+  const [primary, setPrimary] = useState('')
+  const [combined, setCombined] = useState('')
   const [qty, setQty] = useState(String(scanner.scannerDefaultQuantity || 1))
   const [preview, setPreview] = useState(null)
   const [metadata, setMetadata] = useState({ name: '', manufacturer: '', category: '' })
-  const [lookingUp, setLookingUp] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
-  const quantityRef = useRef(null)
-  const barcodeRef = useRef(null)
-  const autoSubmitted = useRef(false)
-  const submissionInFlight = useRef(false)
-  useUnsavedGuard(!!raw.trim() || !!supplemental.trim() || !!preview)
+  const [status, setStatus] = useState({ severity: 'info', text: 'Ready to scan' })
+  const [busy, setBusy] = useState(false)
+  const [recent, setRecent] = useState(() => {
+    try { return JSON.parse(sessionStorage.getItem('medsupply.recentReceipts') || '[]') } catch { return [] }
+  })
+  const scannerRef = useRef(null)
+  useUnsavedGuard(!!capture.trim() || !!primary || !!preview)
 
-  const inspect = async () => {
-    if (!raw.trim() || lookingUp) return
-    setLookingUp(true)
-    autoSubmitted.current = false
+  useEffect(() => { sessionStorage.setItem('medsupply.receiveMode', mode) }, [mode])
+  useEffect(() => { sessionStorage.setItem('medsupply.recentReceipts', JSON.stringify(recent)) }, [recent])
+  const focusScanner = () => window.setTimeout(() => scannerRef.current?.focus(), 0)
+  const tone = success => {
+    if (!scanner.scannerSound) return
     try {
-      const combined = supplemental.trim() ? `${raw}${String.fromCharCode(29)}${supplemental}` : raw
-      const result = await api.previewReceive({ raw: combined })
-      const catalog = result.catalog || {}
-      const gudid = result.gudid || {}
-      setPreview(result)
-      setMetadata({
-        name: catalog.name || gudid.brandName || gudid.deviceDescription || gudid.name || '',
-        manufacturer: catalog.manufacturer || gudid.companyName || gudid.manufacturer || '',
-        category: catalog.category || (gudid.gmdnTerms || []).join('; ') || gudid.category || ''
-      })
-      window.setTimeout(() => {
-        quantityRef.current?.focus()
-        quantityRef.current?.select()
-      }, 0)
-    } catch (e) {
-      setPreview(null)
-      setToast(e.message)
-    } finally {
-      setLookingUp(false)
-    }
+      const context = new (window.AudioContext || window.webkitAudioContext)()
+      const oscillator = context.createOscillator(); oscillator.connect(context.destination)
+      oscillator.frequency.value = success ? 880 : 220; oscillator.start(); oscillator.stop(context.currentTime + .12)
+    } catch { /* browser audio is best effort */ }
   }
-
-  const submit = async () => {
-    if (submissionInFlight.current) return
-    if (!preview) {
-      await inspect()
-      return
+  const reset = () => {
+    setCapture(''); setPrimary(''); setCombined(''); setPreview(null)
+    setMetadata({ name: '', manufacturer: '', category: '' })
+    setQty(String(scanner.scannerDefaultQuantity || 1)); focusScanner()
+  }
+  const post = async (result, barcode, details = metadata) => {
+    if (!result.registered) {
+      if (!details.name.trim()) throw new Error('Enter a product name before receiving this new item.')
+      await api.register({ gtin: result.gtin, name: details.name.trim(), manufacturer: details.manufacturer.trim(),
+        category: details.category.trim(), source: result.gudid?.found ? 'GUDID' : 'MANUAL' })
     }
-    submissionInFlight.current = true
-    setSubmitting(true)
+    await api.receive({ raw: barcode, quantity: qty, force: 'true' })
+    const name = details.name || result.catalog?.name || result.gtin
+    const entry = { id: Date.now(), name, qty: Number(qty), lot: result.lot || '—', time: new Date().toLocaleTimeString() }
+    setRecent(rows => [entry, ...rows].slice(0, 8))
+    setStatus({ severity: 'success', text: `RECEIVED ${qty} — ${name}` }); tone(true)
+    await refresh(); reset()
+  }
+  const inspect = async barcode => {
+    setBusy(true); setStatus({ severity: 'info', text: 'Reading label…' })
     try {
-      if (!preview.registered) {
-        if (!metadata.name.trim()) throw new Error('Choose or enter a product name before receiving.')
-        await api.register({
-          gtin: preview.gtin,
-          name: metadata.name.trim(),
-          manufacturer: metadata.manufacturer.trim(),
-          category: metadata.category.trim(),
-          source: preview.gudid?.found ? 'GUDID' : 'MANUAL'
-        })
-      }
-      const combined = supplemental.trim() ? `${raw}${String.fromCharCode(29)}${supplemental}` : raw
-      await api.receive({ raw: combined, quantity: qty, force: 'true' })
-      setRaw('')
-      setSupplemental('')
-      setQty(String(scanner.scannerDefaultQuantity || 1))
-      setPreview(null)
-      setMetadata({ name: '', manufacturer: '', category: '' })
-      setToast(`Received ${qty} × ${metadata.name || preview.gtin}`)
-      if (scanner.scannerSound) {
-        const context = new (window.AudioContext || window.webkitAudioContext)()
-        const oscillator = context.createOscillator(); oscillator.connect(context.destination)
-        oscillator.frequency.value = 880; oscillator.start(); oscillator.stop(context.currentTime + .08)
-      }
-      if (scanner.scannerAutoFocus) window.setTimeout(() => barcodeRef.current?.focus(), 0)
-      await refresh()
-    } catch (e) { setToast(e.message) }
-    finally { submissionInFlight.current = false; setSubmitting(false) }
+      const result = await api.previewReceive({ raw: barcode })
+      const gudid = result.gudid || {}; const catalog = result.catalog || {}
+      const details = { name: catalog.name || gudid.brandName || gudid.deviceDescription || '',
+        manufacturer: catalog.manufacturer || gudid.companyName || '',
+        category: catalog.category || (gudid.gmdnTerms || []).join('; ') || '' }
+      setCombined(barcode); setPreview(result); setMetadata(details)
+      if (mode === 'rapid' && result.registered) await post(result, barcode, details)
+      else setStatus({ severity: result.registered ? 'info' : 'warning',
+        text: result.registered ? 'Label ready — verify and receive' : 'New product — complete registration below' })
+    } catch (error) {
+      setStatus({ severity: 'error', text: `NOT RECEIVED — ${error.message}` }); tone(false); setToast(error.message, 'error'); focusScanner()
+    } finally { setBusy(false) }
   }
-
+  const acceptScan = async () => {
+    const value = capture.trim(); if (!value || busy) return
+    setCapture('')
+    if (separate && !primary) {
+      setPrimary(value); setStatus({ severity: 'info', text: 'Primary barcode captured — scan lot / expiration barcode' }); focusScanner(); return
+    }
+    await inspect(primary ? `${primary}${String.fromCharCode(29)}${value}` : value)
+  }
   const gudid = preview?.gudid || {}
-  useEffect(() => {
-    if (scanner.scannerAutoSubmit && preview?.registered && !autoSubmitted.current) {
-      autoSubmitted.current = true
-      submit()
-    }
-  }, [preview])
-  const nameChoices = [...new Set([
-    gudid.brandName,
-    gudid.deviceDescription,
-    ...(gudid.gmdnTerms || [])
-  ].filter(Boolean))]
-
-  return (
-    <Stack spacing={2}>
-    <PageHeader title="Receive stock"
-      description="Scan, verify the encoded label and product identity, then post the receipt." />
+  return <Stack spacing={2}>
+    <PageHeader title="Receive stock" description="Keep the scanner aimed here: successful receipts return automatically to the next scan." />
     <Card><CardContent>
-      <Typography variant="h6" gutterBottom>New receipt</Typography>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-        <TextField inputRef={barcodeRef} autoFocus={scanner.scannerAutoFocus !== false} fullWidth size="small" label="GTIN / primary barcode" value={raw}
-          onChange={e => { setRaw(e.target.value); setPreview(null) }}
-          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); inspect() } }} />
-        <Button variant="outlined" disabled={!raw.trim() || lookingUp || submitting} onClick={inspect}
-          sx={{ minWidth: 110 }}>{lookingUp ? 'Looking up…' : 'Review scan'}</Button>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} justifyContent="space-between" alignItems={{ sm: 'center' }}>
+        <FormControl size="small" sx={{ minWidth: 180 }}><InputLabel>Receive mode</InputLabel>
+          <Select value={mode} label="Receive mode" onChange={e => { setMode(e.target.value); reset() }}>
+            <MenuItem value="rapid">Rapid — known items</MenuItem><MenuItem value="review">Review every item</MenuItem>
+          </Select></FormControl>
+        <FormControlLabel control={<Switch checked={separate} onChange={e => { setSeparate(e.target.checked); reset() }} />}
+          label="Label uses a separate lot / expiry barcode" />
       </Stack>
-      <TextField fullWidth size="small" sx={{ mt: 1 }} label="Optional second scan — lot / expiration"
-        value={supplemental} onChange={e => { setSupplemental(e.target.value); setPreview(null) }}
-        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); inspect() } }}
-        helperText="Use when the device identifier and production data are on separate barcodes." />
-
-      {preview && <Stack spacing={2.5} sx={{ mt: 3 }}>
-        <Divider />
-        <Box>
-          <Typography variant="overline" color="text.secondary">Encoded barcode information</Typography>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 2, mt: 1 }}>
-            {[['GTIN', preview.gtin], ['Lot / batch', preview.lot || 'Not encoded'],
-              ['Expiration', preview.expirationIso || 'Not encoded']].map(([label, value]) =>
-              <Box key={label} sx={{ p: 1.5, bgcolor: 'action.hover', borderRadius: 1 }}>
-                <Typography variant="caption" color="text.secondary">{label}</Typography>
-                <Typography variant="body1" fontWeight={600}>{value}</Typography>
-              </Box>)}
-          </Box>
+      <Alert severity={status.severity} variant="filled" sx={{ my: 2 }}>
+        <Typography variant="h6">{status.text}</Typography>{primary && <Typography variant="body2">Primary captured: {primary}</Typography>}
+      </Alert>
+      <TextField inputRef={scannerRef} autoFocus fullWidth label={primary ? 'Scan lot / expiration barcode' : 'Scan item barcode'}
+        value={capture} disabled={busy} onChange={e => setCapture(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); acceptScan() } }}
+        helperText="Scanner Enter, CR/LF, and Tab suffixes are accepted. The field stays ready for the next label." />
+      <Stack direction="row" spacing={1} sx={{ mt: 1 }}><Button variant="outlined" disabled={!capture.trim() || busy} onClick={acceptScan}>Process scan</Button>
+        {(primary || preview) && <Button onClick={reset}>Cancel item</Button>}</Stack>
+      {preview && <Stack spacing={2} sx={{ mt: 3 }}><Divider />
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 1 }}>
+          {[['GTIN', preview.gtin], ['Lot / batch', preview.lot || 'Not encoded'], ['Expiration', preview.expirationIso || 'Not encoded']].map(([label, value]) =>
+            <Box key={label} sx={{ p: 1.5, bgcolor: 'action.hover', borderRadius: 1 }}><Typography variant="caption">{label}</Typography><Typography fontWeight={700}>{value}</Typography></Box>)}
         </Box>
-
-        <Box>
-          <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.5 }}>
-            <Typography variant="overline" color="text.secondary">Product identity</Typography>
-            <Chip size="small" color={preview.registered ? 'success' : gudid.found ? 'info' : 'warning'}
-              label={preview.registered ? 'Registered catalog item' : gudid.found ? 'FDA GUDID match' : 'Manual details required'} />
-          </Stack>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 1fr' }, gap: 2 }}>
-            <TextField label="Product name" value={metadata.name} disabled={preview.registered}
-              onChange={e => setMetadata(m => ({ ...m, name: e.target.value }))}
-              helperText={!preview.registered && nameChoices.length ? 'Choose a GUDID value below or enter a clearer inventory name.' : ' '} />
-            <TextField label="Manufacturer" value={metadata.manufacturer} disabled={preview.registered}
-              onChange={e => setMetadata(m => ({ ...m, manufacturer: e.target.value }))} />
-            <TextField label="Generic name / category" value={metadata.category} disabled={preview.registered}
-              onChange={e => setMetadata(m => ({ ...m, category: e.target.value }))} />
-            <TextField inputRef={quantityRef} label="Quantity received" type="number" value={qty}
-              disabled={submitting}
-              inputProps={{ min: 1 }} onChange={e => setQty(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submit() } }} />
-          </Box>
-          {!preview.registered && nameChoices.length > 0 && <Stack direction="row" flexWrap="wrap" gap={1} sx={{ mt: 1 }}>
-            {nameChoices.map((choice, index) => <Button key={choice} size="small" variant="outlined"
-              onClick={() => setMetadata(m => ({ ...m, name: choice }))}>
-              Use {index === 0 && choice === gudid.brandName ? 'trade name' :
-                choice === gudid.deviceDescription ? 'description' : 'generic name'}: {choice}
-            </Button>)}
-          </Stack>}
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 1fr' }, gap: 2 }}>
+          <TextField label="Product name" value={metadata.name} disabled={preview.registered} onChange={e => setMetadata(m => ({ ...m, name: e.target.value }))} />
+          <TextField label="Quantity received" type="number" value={qty} inputProps={{ min: 1 }} onChange={e => setQty(e.target.value)} />
+          <TextField label="Manufacturer" value={metadata.manufacturer} disabled={preview.registered} onChange={e => setMetadata(m => ({ ...m, manufacturer: e.target.value }))} />
+          <TextField label="Category" value={metadata.category} disabled={preview.registered} onChange={e => setMetadata(m => ({ ...m, category: e.target.value }))} />
         </Box>
-
-        {gudid.lookupFailed && <Alert severity="warning">GUDID lookup failed: {gudid.error || 'service unavailable'}. Enter product details manually.</Alert>}
-        {gudid.found && <Box sx={{ p: 2, border: 1, borderColor: 'divider', borderRadius: 1 }}>
-          <Typography variant="subtitle2" gutterBottom>FDA GUDID details</Typography>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(2, 1fr)' }, gap: .75 }}>
-            <Typography variant="body2"><b>Trade / brand name:</b> {gudid.brandName || '—'}</Typography>
-            <Typography variant="body2"><b>Manufacturer:</b> {gudid.companyName || '—'}</Typography>
-            <Typography variant="body2"><b>Device description:</b> {gudid.deviceDescription || '—'}</Typography>
-            <Typography variant="body2"><b>Generic name:</b> {(gudid.gmdnTerms || []).join('; ') || '—'}</Typography>
-            <Typography variant="body2"><b>Model:</b> {gudid.versionModelNumber || '—'}</Typography>
-            <Typography variant="body2"><b>Catalog number:</b> {gudid.catalogNumber || '—'}</Typography>
-          </Box>
-        </Box>}
-
-        <Stack direction="row" justifyContent="flex-end">
-          <Button variant="contained" size="large" disabled={submitting || !qty || Number(qty) <= 0 || !metadata.name.trim()}
-            onClick={submit}>{submitting ? 'Receiving…' : 'Receive stock'}</Button>
-        </Stack>
+        {gudid.lookupFailed && <Alert severity="warning">GUDID unavailable. Registration can continue manually.</Alert>}
+        <Stack direction="row" justifyContent="flex-end"><Button size="large" variant="contained" disabled={busy || Number(qty) <= 0 || !metadata.name.trim()}
+          onClick={async () => { setBusy(true); try { await post(preview, combined) } catch (e) { setStatus({ severity: 'error', text: `NOT RECEIVED — ${e.message}` }); tone(false) } finally { setBusy(false) } }}>
+          {preview.registered ? 'Confirm receipt' : 'Register and receive'}</Button></Stack>
       </Stack>}
     </CardContent></Card>
-    <Alert severity="info">Scan and press Enter. The cursor moves to quantity after the label and product details are ready for review.</Alert>
-    </Stack>
-  )
+    <Card><CardContent><Typography variant="h6" gutterBottom>Recent receipts</Typography>
+      {!recent.length ? <EmptyState>No receipts this session.</EmptyState> : <Table size="small"><TableHead><TableRow><TableCell>Time</TableCell><TableCell>Product</TableCell><TableCell>Lot</TableCell><TableCell align="right">Qty</TableCell></TableRow></TableHead>
+        <TableBody>{recent.map(row => <TableRow key={row.id}><TableCell>{row.time}</TableCell><TableCell>{row.name}</TableCell><TableCell>{row.lot}</TableCell><TableCell align="right">{row.qty}</TableCell></TableRow>)}</TableBody></Table>}
+    </CardContent></Card>
+  </Stack>
+}
+
+function Issue({ state, refresh, setToast }) {
+  const [scan, setScan] = useState(''); const [line, setLine] = useState(null); const [qty, setQty] = useState('1')
+  const [status, setStatus] = useState({ severity: 'info', text: 'Ready to scan stock label or paper-ledger QR' })
+  const ref = useRef(null); const active = (state.stock || []).filter(row => row.active && row.quantity > 0)
+  const focus = () => window.setTimeout(() => ref.current?.focus(), 0)
+  const resolve = async () => {
+    const raw = scan.trim(); if (!raw) return
+    let match = raw.startsWith('MSITEM:') ? active.find(row => row.itemKey === raw.slice(7)) : active.find(row => row.barcode === raw || row.itemKey === raw)
+    try {
+      if (!match) { const p = await api.previewReceive({ raw }); match = active.find(row => row.gtin === p.gtin && row.lot === (p.lot || '') && row.expirationIso === (p.expirationIso || '')) }
+      if (!match) throw new Error('No active stock lot matches this label.')
+      setLine(match); setStatus({ severity: 'warning', text: `Confirm issue — ${match.name || match.gtin} (${match.quantity} on hand)` })
+    } catch (e) { setStatus({ severity: 'error', text: `NOT ISSUED — ${e.message}` }); setToast(e.message, 'error'); setScan(''); focus() }
+  }
+  const issue = async () => {
+    try {
+      await api.pick({ gtin: line.gtin, lot: line.lot || '', expirationIso: line.expirationIso || '', quantity: qty })
+      setStatus({ severity: 'success', text: `ISSUED ${qty} — ${line.name || line.gtin}` }); setLine(null); setScan(''); setQty('1'); focus()
+      await refresh()
+    } catch (e) { setStatus({ severity: 'error', text: `NOT ISSUED — ${e.message}` }); setToast(e.message, 'error') }
+  }
+  return <Stack spacing={2}><PageHeader title="Pick / issue" description="Scan the exact stock lot, confirm quantity, and return immediately to the next item." />
+    <Card><CardContent><Alert severity={status.severity} variant="filled" sx={{ mb: 2 }}><Typography variant="h6">{status.text}</Typography></Alert>
+      <TextField inputRef={ref} autoFocus fullWidth label="Scan stock label" value={scan} disabled={!!line} onChange={e => setScan(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); resolve() } }} />
+      {line && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mt: 2 }} alignItems={{ sm: 'center' }}>
+        <Box sx={{ flexGrow: 1 }}><Typography fontWeight={700}>{line.name || line.gtin}</Typography><Typography variant="body2">Lot {line.lot || '—'} · expires {line.expirationIso || '—'} · {line.quantity} available</Typography></Box>
+        <TextField label="Quantity" type="number" value={qty} inputProps={{ min: 1, max: line.quantity }} onChange={e => setQty(e.target.value)} sx={{ width: 130 }} />
+        <Button variant="contained" size="large" disabled={Number(qty) < 1 || Number(qty) > line.quantity} onClick={issue}>Confirm issue</Button>
+        <Button onClick={() => { setLine(null); setScan(''); focus() }}>Cancel</Button>
+      </Stack>}
+    </CardContent></Card></Stack>
 }
 
 const BATCH_QUEUE_KEY = 'medsupply.batchScannerQueue'
@@ -486,6 +468,8 @@ const BATCH_QUEUE_KEY = 'medsupply.batchScannerQueue'
 function BatchScanner({ refresh, setToast, setView }) {
   const [buffer, setBuffer] = useState('')
   const [posting, setPosting] = useState(false)
+  const [registering, setRegistering] = useState(null)
+  const [registration, setRegistration] = useState({ name: '', manufacturer: '', category: '' })
   const [queue, setQueue] = useState(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem(BATCH_QUEUE_KEY) || '[]')
@@ -575,13 +559,15 @@ function BatchScanner({ refresh, setToast, setView }) {
   }
 
   const openRegistration = item => {
-    sessionStorage.setItem('medsupply.registrationDraft', JSON.stringify({
-      gtin: item.gtin || '',
-      name: item.suggestion?.name || '',
-      manufacturer: item.suggestion?.manufacturer || '',
-      category: item.suggestion?.category || ''
-    }))
-    setView('registration')
+    setRegistering(item)
+    setRegistration({ name: item.suggestion?.name || '', manufacturer: item.suggestion?.manufacturer || '', category: item.suggestion?.category || '' })
+  }
+  const saveRegistration = async () => {
+    try {
+      await api.register({ gtin: registering.gtin, ...registration, source: 'MANUAL' })
+      updateItem(registering.id, { status: 'queued', message: 'Registered — ready to post' })
+      setRegistering(null); setToast('Product registered; batch position preserved', 'success')
+    } catch (error) { setToast(error.message, 'error') }
   }
 
   const statusColor = status => ({
@@ -589,13 +575,14 @@ function BatchScanner({ refresh, setToast, setView }) {
   }[status] || 'default')
   const pendingCount = queue.filter(item => item.status !== 'posted').length
   const scanCount = queue.reduce((sum, item) => sum + item.quantity, 0)
+  const pendingUnits = queue.filter(item => item.status !== 'posted').reduce((sum, item) => sum + item.quantity, 0)
 
   return (
     <Stack spacing={2}>
       <PageHeader title="Batch scanner"
         description="Capture and review scans released from a scanner's onboard memory before updating inventory."
         actions={<Button variant="contained" disabled={!pendingCount || posting} onClick={postBatch}>
-          {posting ? 'Posting…' : `Post batch (${pendingCount})`}
+          {posting ? 'Posting…' : `Post ${pendingUnits} unit${pendingUnits === 1 ? '' : 's'} (${pendingCount} lines)`}
         </Button>} />
       <Alert severity="info">
         Configure the scanner to send Enter, CR/LF, or Tab after each stored barcode. Place the cursor below,
@@ -626,7 +613,7 @@ function BatchScanner({ refresh, setToast, setView }) {
             <Button size="small" onClick={() => setQueue(current => current.filter(item => item.status !== 'posted'))}>
               Clear posted
             </Button>
-            <Button size="small" color="error" onClick={() => setQueue([])}>Clear all</Button>
+            <Button size="small" color="error" onClick={() => { if (window.confirm(`Clear all ${queue.length} batch lines? This cannot be undone.`)) setQueue([]) }}>Clear all</Button>
           </Stack>
         </Box>
         <Table size="small"><TableHead><TableRow><TableCell>Captured barcode</TableCell>
@@ -648,6 +635,15 @@ function BatchScanner({ refresh, setToast, setView }) {
           </TableRow>)}</TableBody></Table>{queuePager}
         {!queue.length && <EmptyState>Release scanner memory to begin a batch.</EmptyState>}
       </CardContent></Card>
+      <Dialog open={!!registering} onClose={() => setRegistering(null)} fullWidth maxWidth="sm">
+        <DialogTitle>Register product without leaving batch</DialogTitle><DialogContent dividers><Stack spacing={2}>
+          <TextField label="GTIN" value={registering?.gtin || ''} disabled />
+          <TextField autoFocus label="Product name" value={registration.name} onChange={e => setRegistration(v => ({ ...v, name: e.target.value }))} />
+          <TextField label="Manufacturer" value={registration.manufacturer} onChange={e => setRegistration(v => ({ ...v, manufacturer: e.target.value }))} />
+          <TextField label="Category" value={registration.category} onChange={e => setRegistration(v => ({ ...v, category: e.target.value }))} />
+        </Stack></DialogContent><DialogActions><Button onClick={() => setRegistering(null)}>Cancel</Button>
+          <Button variant="contained" disabled={!registration.name.trim()} onClick={saveRegistration}>Register and return to batch</Button></DialogActions>
+      </Dialog>
     </Stack>
   )
 }

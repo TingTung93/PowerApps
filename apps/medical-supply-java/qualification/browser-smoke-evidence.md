@@ -26,3 +26,22 @@ Java version: ______  Date: ______  Tester: ______
 Facility / workstation: ____________________  RC artifact SHA-256: ______________________________
 
 Tester signature: __________________________________  Date: __________
+# Medical Supply 0.3.0-beta.1 browser qualification
+
+Record workstation model, scanner model/configuration, browser/version, display scaling, operator,
+date, and pass/fail evidence for each item below before promoting this beta.
+
+- Rapid Receive posts a registered combined GS1 label once and returns focus to the scan field.
+- Review Receive holds a registered label for confirmation and posts the entered quantity once.
+- Split-label mode captures the primary barcode first, then lot/expiration, without either scan
+  entering the quantity field.
+- Unknown-product registration completes inline and the resulting receipt is posted once.
+- Success and failure messages remain visible; their sounds are distinguishable when sound is on.
+- Recent Receipts displays the correct product, lot, quantity, and order for the current session.
+- Pick / Issue resolves a stored product barcode and an `MSITEM:` paper-ledger QR to the exact lot,
+  rejects quantities above on-hand, and restores focus after a successful issue.
+- Batch release combines duplicate scans, displays unit and line totals, preserves the queue through
+  inline registration, and requires confirmation before Clear All.
+- Navigation remains usable at 125%, 150%, and 200% browser zoom on the deployment workstation.
+- Inventory, batch, management, archive, and count tables remain reachable without hidden actions.
+- Existing report export, audit-trail blocking, archive/restore, settings, and diagnostics smoke tests pass.

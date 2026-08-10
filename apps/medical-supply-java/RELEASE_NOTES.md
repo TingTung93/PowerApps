@@ -1,5 +1,25 @@
 # Release Notes
 
+## 0.3.0-beta.1
+
+- Reworks receiving around a single scanner-safe capture field that accepts Enter, CR/LF, and Tab
+  suffixes and automatically restores scanner focus after each transaction.
+- Adds explicit Rapid and Review receive modes plus a two-stage capture mode for labels whose GTIN
+  and production data are printed as separate barcodes.
+- Adds persistent, high-visibility receive status, distinct success/failure tones, and an eight-item
+  session receipt history for workstation verification.
+- Keeps unknown-product registration inline during both individual and batch receiving so operators
+  do not lose their queue position.
+- Adds a scanner-first Pick / Issue workspace that resolves exact stock lots from stored barcodes or
+  paper-ledger QR codes before confirming quantity.
+- Makes navigation responsive on narrower or zoomed workstation displays.
+- Clarifies batch posting with both unit and line totals, and requires confirmation before clearing
+  the complete batch queue.
+
+Beta qualification focus: validate the scanner suffix configured at each workstation, both combined
+and split GS1 labels, rapid-mode receipt feedback, exact-lot issue scans, browser zoom at 125–200%,
+and recovery of unresolved batch registrations before wider deployment.
+
 ## 0.2.0-rc1
 
 - Enforces OS-derived, non-editable Windows attribution and records user/device on events.
