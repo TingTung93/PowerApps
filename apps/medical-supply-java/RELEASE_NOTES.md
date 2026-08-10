@@ -1,5 +1,18 @@
 # Release Notes
 
+## 0.4.0-beta.1
+
+- Adds required first-time operator registration bound to the authenticated Windows process token.
+- Stores readable names and walkthrough completion in a shared, immutable, per-account ledger under
+  `configuration/onboarding-users` in the synchronized root.
+- Allows multiple Windows users and workstations to onboard independently without replacing another
+  user’s name or walkthrough status.
+- Adds a skippable walkthrough for receiving, issuing, counting, inventory management, and audit
+  diagnostics after the required name association.
+- Blocks operational APIs until the current account is registered while allowing initial shared-folder
+  selection, and exposes the known-user ledger in application state.
+- Adds browser gate coverage and multi-user ledger persistence tests.
+
 ## 0.3.0-beta.1
 
 - Reworks receiving around a single scanner-safe capture field that accepts Enter, CR/LF, and Tab

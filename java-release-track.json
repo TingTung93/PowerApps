@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "applications": {
     "commercialTracking": {
-      "version": "0.2.0-rc2",
+      "version": "0.3.0-beta.1",
       "channel": "candidate"
     },
     "medicalSupply": {
-      "version": "0.3.0-beta.1",
+      "version": "0.4.0-beta.1",
       "channel": "candidate"
     }
   }

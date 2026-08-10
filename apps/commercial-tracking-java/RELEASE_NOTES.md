@@ -1,12 +1,25 @@
-# Commercial Tracking 0.2.0-rc2
+# Commercial Tracking 0.3.0-beta.1
 
-Build date: 2026-08-04
+Build date: 2026-08-10
 Runtime: Java 8 or newer
 Deployment: Portable folder; no installer or elevation
 
+## 0.3.0-beta.1 changes
+
+- Adds required first-time operator registration bound to the authenticated Windows process token.
+- Stores readable names and walkthrough completion in a shared, immutable, per-account ledger under
+  `configuration/onboarding-users` in the synchronized root.
+- Allows multiple Windows users and workstations to onboard without overwriting or invalidating one
+  another, and exposes the known-user ledger in application state.
+- Adds a skippable three-step walkthrough covering receiving, releasing, exception handling,
+  manifests, reports, and diagnostics.
+- Blocks operational APIs until the current Windows account has a readable registered name while
+  still allowing initial shared-folder setup.
+- Adds automated multi-user ledger and identity-binding coverage.
+
 ## Purpose
 
-Specification-complete repository candidate for qualification of the
+Beta candidate for qualification of the
 OneDrive/Teams synchronized immutable-event architecture and scanner workflow.
 
 ## Included
