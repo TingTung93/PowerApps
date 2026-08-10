@@ -83,6 +83,8 @@ if (-not $SkipTests) {
     if ($LASTEXITCODE -ne 0) { throw "Address book tests failed." }
     & java -cp "$classes;$testClasses" org.commercialtracking.AppConfigTest
     if ($LASTEXITCODE -ne 0) { throw "Application configuration tests failed." }
+    & java -cp "$classes;$testClasses" org.commercialtracking.UserOnboardingLedgerTest
+    if ($LASTEXITCODE -ne 0) { throw "User onboarding ledger tests failed." }
     & java -cp "$classes;$testClasses" org.commercialtracking.QrCodeTest
     if ($LASTEXITCODE -ne 0) { throw "QR code tests failed." }
     & java -cp "$classes;$testClasses" org.commercialtracking.DocxWriterTest

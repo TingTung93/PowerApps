@@ -108,6 +108,14 @@ function App() {
     finally { busyRef.current = false; setBusy(false) }
   }, [refresh, notify])
 
+  if (state?.configured && (!state.identityRegistered || !state.walkthroughComplete))
+    return <ThemeProvider theme={theme}><CssBaseline /><FirstRunOnboarding app="Medical Supply" state={state} refresh={refresh}
+      slides={[
+        ['Receive and issue safely', 'Use Receive Stock for GS1 labels and Pick / Issue for exact-lot removals. Keep the scan field focused and verify the persistent result banner.'],
+        ['Count and manage inventory', 'Inventory Count reconciles physical stock. Inventory, Archive, and Management provide lot history, expiry status, PAR levels, and reorder guidance.'],
+        ['Protect the audit trail', 'The detected Windows account and your readable name identify this workstation operator. Resolve Diagnostics warnings before relying on totals or reports.']
+      ]} /></ThemeProvider>
+
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
@@ -191,6 +199,47 @@ function App() {
           bgcolor: 'background.paper', boxShadow: 3, borderRadius: 2, px: 2, py: 1, zIndex: 1500 }}>Working…</Box></>}
     </ThemeProvider>
   )
+}
+
+function FirstRunOnboarding({ app, state, refresh, slides }) {
+  const [registered, setRegistered] = useState(state.identityRegistered)
+  const [name, setName] = useState(state.actorDisplayName || '')
+  const [step, setStep] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const register = async () => {
+    setBusy(true); setError('')
+    try { await api.registerIdentity({ displayName: name }); setRegistered(true) }
+    catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+  const finish = async () => {
+    setBusy(true); setError('')
+    try { await api.completeOnboarding({ skipped: step < slides.length - 1 ? 'true' : 'false' }); await refresh() }
+    catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+  return <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'grid', placeItems: 'center', p: 2 }}>
+    <Card sx={{ width: '100%', maxWidth: 680 }}><CardContent sx={{ p: { xs: 3, sm: 5 } }}>
+      <Typography variant="overline" color="primary">First-time setup</Typography><Typography variant="h4" gutterBottom>Welcome to {app}</Typography>
+      {!registered ? <Stack spacing={2}>
+        <Alert severity="info">Windows account <b>{state.actor}</b> was detected. Enter the plain-language name coworkers should see. This required association is stored only in this Windows user’s local application configuration.</Alert>
+        <TextField autoFocus required label="Your name" value={name} inputProps={{ maxLength: 120 }} onChange={e => setName(e.target.value)}
+          helperText="Example: Jordan Smith. The Windows account remains the durable audit identity." />
+        {error && <Alert severity="error">{error}</Alert>}
+        <Button size="large" variant="contained" disabled={busy || name.trim().length < 2} onClick={register}>Save name and continue</Button>
+      </Stack> : <Stack spacing={3}>
+        <Box><Chip label={`Step ${step + 1} of ${slides.length}`} size="small" color="primary" /><Typography variant="h5" sx={{ mt: 2 }}>{slides[step][0]}</Typography>
+          <Typography color="text.secondary" sx={{ mt: 1, fontSize: '1.05rem' }}>{slides[step][1]}</Typography></Box>
+        {error && <Alert severity="error">{error}</Alert>}
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="space-between">
+          <Button disabled={busy} onClick={finish}>Skip walkthrough</Button><Stack direction="row" spacing={1}>
+            {step > 0 && <Button disabled={busy} onClick={() => setStep(step - 1)}>Back</Button>}
+            {step < slides.length - 1 ? <Button variant="contained" onClick={() => setStep(step + 1)}>Next</Button>
+              : <Button variant="contained" disabled={busy} onClick={finish}>Start using {app}</Button>}
+          </Stack>
+        </Stack>
+      </Stack>}
+    </CardContent></Card>
+  </Box>
 }
 
 function useUnsavedGuard(dirty) {
@@ -1045,6 +1094,8 @@ function Settings({ state, run }) {
               onChange={event => set('deviceId', event.target.value)} />
             <TextField size="small" label="Authenticated Windows user" value={initial.actor ?? ''}
               disabled helperText="Derived from the signed-in Windows account; cannot be edited." />
+            <TextField size="small" label="Operator name" value={initial.actorDisplayName ?? ''} disabled
+              helperText="Bound to this Windows account during required first-time setup." />
             {numberField('scannerMinimumLength', 'Minimum scanner length', 'Reject shorter scanner input')}
             {numberField('scannerDefaultQuantity', 'Default received quantity', 'Initial quantity after each scan')}
             <FormControlLabel control={<Switch checked={form.scannerAutoFocus === 'true'}

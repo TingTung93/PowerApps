@@ -19,8 +19,15 @@ public final class BrowserServerTest {
         BrowserServer server = new BrowserServer(svc, config, initial -> selected);
         String origin = server.start();
         try {
-            Map<String, Object> configure = post(
-                    origin, "/api/choose-folder", server.token(), "{}");
+            Map<String, Object> configure = post(origin, "/api/choose-folder", server.token(), "{}");
+            check(configure.containsKey("message"), "configure allowed before onboarding");
+            Map<String, Object> blocked = post(origin, "/api/report", server.token(), "{}");
+            check(Json.str(blocked, "message").contains("operator registration"), "operations blocked before identity registration");
+            post(origin, "/api/identity/register", server.token(), "{\"displayName\":\"Browser Test Operator\"}");
+            Map<String, Object> onboarding = get(origin, "/api/state", server.token());
+            check(Boolean.TRUE.equals(onboarding.get("identityRegistered")), "identity registered");
+            check(Boolean.FALSE.equals(onboarding.get("walkthroughComplete")), "walkthrough initially incomplete");
+            post(origin, "/api/onboarding/complete", server.token(), "{\"skipped\":\"true\"}");
             check(configure.containsKey("message"), "configure ok");
             check(selected.toAbsolutePath().normalize().toString().equals(
                     Json.str(configure, "sharedRoot")), "selected path returned");

@@ -285,6 +285,8 @@ function App() {
   const title = nav.flatMap(group => group.items).find(item => item[0] === page)?.[1] || 'Commercial Tracking'
 
   if (!state) return <Box sx={{ display: 'grid', placeItems: 'center', height: '100vh' }}><CircularProgress aria-label="Loading Commercial Tracking" /></Box>
+  if (state.configured && (!state.identityRegistered || !state.walkthroughComplete))
+    return <FirstRunOnboarding state={state} refresh={refresh} />
 
   const drawer = <Navigation page={page} badges={badges} onChoose={choosePage} />
 
@@ -317,6 +319,52 @@ function App() {
     {selected && <DetailPanel item={selected} onClose={() => setSelected(null)} onAssign={() => setDialog({ type: 'recipient' })} onCorrect={() => setDialog({ type: 'correction', package: selected })} onVoid={() => setDialog({ type: 'void' })} />}
     <ActionDialog dialog={dialog} state={state} locations={availableLocations} busy={busy} onClose={() => setDialog(null)} onRegisterIdentity={async displayName => { try { await api.registerIdentity({ displayName }); setDialog(null); setToast('Windows account registered'); await refresh(true) } catch (error) { setToast(error.message) } }} onConfigure={configure} onConfirm={() => { setDialog(null); submitScan(dialog.mode, true) }} onDuplicate={action => { setDialog(null); submitScan('Inbound', false, action) }} onAssign={assign} onBulkAssign={bulkAssign} onSaveAddressBook={async entry => { try { await api.saveAddressBook(entry); setDialog(null); setToast('Address book entry saved'); await refresh(true) } catch (error) { setToast(error.message) } }} onCorrect={correctPackage} onResolve={resolveConflict} onVoid={voidPackage} onNavigate={choosePage} onFinishWithout={() => finishSession(true)} />
     <Snackbar open={!!toast} autoHideDuration={4000} onClose={() => setToast('')} message={toast} />
+  </Box>
+}
+
+function FirstRunOnboarding({ state, refresh }) {
+  const slides = [
+    ['Receive and release packages', 'Receive Packages captures carrier labels into the shared audit trail. Release Packages requires recipient details before custody is transferred.'],
+    ['Review work and exceptions', 'Current Session shows this operator’s work. Package History, Recipients, and Attention Needed help resolve assignments, duplicates, and synchronization conflicts.'],
+    ['Finish with manifests and reports', 'Manifests finalize a reviewed package group. Reports export operational history, while Diagnostics shows workstation, synchronization, and audit health.']
+  ]
+  const [registered, setRegistered] = useState(state.identityRegistered)
+  const [name, setName] = useState(state.actorDisplayName || '')
+  const [step, setStep] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const register = async () => {
+    setBusy(true); setError('')
+    try { await api.registerIdentity({ displayName: name }); setRegistered(true) }
+    catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+  const finish = async () => {
+    setBusy(true); setError('')
+    try { await api.completeOnboarding({ skipped: step < slides.length - 1 ? 'true' : 'false' }); await refresh() }
+    catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+  return <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'grid', placeItems: 'center', p: 2 }}>
+    <Card sx={{ width: '100%', maxWidth: 680 }}><CardContent sx={{ p: { xs: 3, sm: 5 } }}>
+      <Typography variant="overline" color="primary">First-time setup</Typography><Typography variant="h4" gutterBottom>Welcome to Commercial Tracking</Typography>
+      {!registered ? <Stack spacing={2}>
+        <Alert severity="info">Windows account <b>{state.actor}</b> was detected. Enter the plain-language name coworkers should see. This required association is stored only in this Windows user’s local application configuration.</Alert>
+        <TextField autoFocus required label="Your name" value={name} inputProps={{ maxLength: 120 }} onChange={e => setName(e.target.value)}
+          helperText="Example: Jordan Smith. The Windows account remains the durable audit identity." />
+        {error && <Alert severity="error">{error}</Alert>}
+        <Button size="large" variant="contained" disabled={busy || name.trim().length < 2} onClick={register}>Save name and continue</Button>
+      </Stack> : <Stack spacing={3}>
+        <Box><Chip label={`Step ${step + 1} of ${slides.length}`} size="small" color="primary" /><Typography variant="h5" sx={{ mt: 2 }}>{slides[step][0]}</Typography>
+          <Typography color="text.secondary" sx={{ mt: 1, fontSize: '1.05rem' }}>{slides[step][1]}</Typography></Box>
+        {error && <Alert severity="error">{error}</Alert>}
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="space-between">
+          <Button disabled={busy} onClick={finish}>Skip walkthrough</Button><Stack direction="row" spacing={1}>
+            {step > 0 && <Button disabled={busy} onClick={() => setStep(step - 1)}>Back</Button>}
+            {step < slides.length - 1 ? <Button variant="contained" onClick={() => setStep(step + 1)}>Next</Button>
+              : <Button variant="contained" disabled={busy} onClick={finish}>Start using Commercial Tracking</Button>}
+          </Stack>
+        </Stack>
+      </Stack>}
+    </CardContent></Card>
   </Box>
 }
 

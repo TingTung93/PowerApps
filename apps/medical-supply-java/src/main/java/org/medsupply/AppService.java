@@ -14,6 +14,7 @@ public final class AppService {
     private final AppConfig config;
     private GudidClient gudid;
     private EventStore store;
+    private UserOnboardingLedger userLedger;
     private Projection projection = Projection.replay(new ArrayList<SupplyEvent>());
     private final List<SupplyEvent> events = new ArrayList<SupplyEvent>();
     private final List<String> errors = new ArrayList<String>();
@@ -42,8 +43,16 @@ public final class AppService {
 
     private void openStore(Path root) throws IOException {
         store = new EventStore(root, config.localRoot);
+        userLedger = new UserOnboardingLedger(root);
         reload();
     }
+
+    private UserOnboardingLedger.State onboarding() {
+        return userLedger == null ? new UserOnboardingLedger.State(config.actor, "", false)
+                : userLedger.state(config.actor);
+    }
+
+    public synchronized boolean identityRegistered() { return onboarding().displayName.length() > 0; }
 
     public synchronized void reload() {
         events.clear();
@@ -124,6 +133,11 @@ public final class AppService {
         value.put("sharedRoot", config.sharedRoot == null ? "" : config.sharedRoot.toString());
         value.put("deviceId", config.deviceId);
         value.put("actor", config.actor);
+        UserOnboardingLedger.State onboarding = onboarding();
+        value.put("actorDisplayName", onboarding.displayName);
+        value.put("identityRegistered", Boolean.valueOf(onboarding.displayName.length() > 0));
+        value.put("walkthroughComplete", Boolean.valueOf(onboarding.walkthroughComplete));
+        value.put("knownUsers", userLedger == null ? new ArrayList<Object>() : userLedger.users());
         value.put("gudidEnabled", Boolean.valueOf(config.gudidEnabled && gudid != null));
         value.put("eventCount", Integer.valueOf(events.size()));
         value.put("pendingCount", Integer.valueOf(store == null ? 0 : store.pendingCount()));
@@ -177,6 +191,7 @@ public final class AppService {
         Map<String, Object> value = new LinkedHashMap<String, Object>();
         value.put("deviceId", config.deviceId);
         value.put("actor", config.actor);
+        value.put("actorDisplayName", onboarding().displayName);
         value.put("gudidEnabled", Boolean.valueOf(config.gudidEnabled));
         value.put("gudidEndpoint", config.gudidEndpoint);
         value.put("reorderWindowDays", Integer.valueOf(config.reorderWindowDays));
@@ -190,6 +205,25 @@ public final class AppService {
         value.put("scannerAutoSubmit", Boolean.valueOf(config.scannerAutoSubmit));
         value.put("scannerDefaultQuantity", Integer.valueOf(config.scannerDefaultQuantity));
         return value;
+    }
+
+    public synchronized Map<String, Object> registerIdentity(String displayName) throws IOException {
+        String cleaned = displayName == null ? "" : displayName.trim().replaceAll("\\s+", " ");
+        if (cleaned.length() < 2) throw new BadRequest("Enter a name with at least 2 characters.");
+        if (cleaned.length() > 120) throw new BadRequest("Display name must be 120 characters or fewer.");
+        requireConfigured();
+        UserOnboardingLedger.State current = onboarding();
+        userLedger.append(config.actor, cleaned, current.displayName.length() == 0 ? false : current.walkthroughComplete);
+        return ok("Windows account registered.");
+    }
+
+    public synchronized Map<String, Object> completeWalkthrough() throws IOException {
+        requireConfigured();
+        UserOnboardingLedger.State current = onboarding();
+        if (current.displayName.length() == 0)
+            throw new BadRequest("Register the signed-in Windows account first.");
+        userLedger.append(config.actor, current.displayName, true);
+        return ok("Onboarding completed.");
     }
 
     public synchronized Map<String, Object> updateSettings(Map<String, String> values)

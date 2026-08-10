@@ -166,6 +166,16 @@ public final class BrowserServer {
         if ("/api/state".equals(path) && "GET".equals(method)) {
             return service.snapshot(now);
         }
+        if ("/api/identity/register".equals(path))
+            return service.registerIdentity(required(body, "displayName"));
+        if ("/api/onboarding/complete".equals(path))
+            return service.completeWalkthrough();
+        if ("/api/shutdown".equals(path)) {
+            new Thread(this::stop, "medsupply-shutdown").start();
+            return message("Shutting down.");
+        }
+        if (!service.identityRegistered() && !"/api/choose-folder".equals(path))
+            throw new AppService.BadRequest("Complete operator registration before using Medical Supply.");
         if ("/api/choose-folder".equals(path)) {
             Path selected = folderPicker.choose(config.sharedRoot);
             if (selected == null) {
@@ -228,10 +238,6 @@ public final class BrowserServer {
             response.put("csvFile", result.csv.getFileName().toString());
             response.put("pdfFile", result.pdf.getFileName().toString());
             return response;
-        }
-        if ("/api/shutdown".equals(path)) {
-            new Thread(this::stop, "medsupply-shutdown").start();
-            return message("Shutting down.");
         }
         return null;
     }

@@ -8,13 +8,14 @@ import java.nio.file.Paths;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 
 public final class AppConfig {
     public Path sharedRoot;
     public final Path localRoot;
     public String deviceId;
     public String actor;
-    public String actorDisplayName = "";
     public String scannerMode = "automatic";
     public String scannerTerminator = "Enter";
     public int scannerIdleMs = 120;
@@ -51,9 +52,6 @@ public final class AppConfig {
         config.sharedRoot = root.length() == 0 ? null : Paths.get(root);
         config.deviceId = props.getProperty("deviceId", defaultDevice());
         config.actor = defaultActor();
-        String registeredActor = props.getProperty("registeredActor", "");
-        config.actorDisplayName = registeredActor.equalsIgnoreCase(config.actor)
-                ? props.getProperty("actorDisplayName", "").trim() : "";
         config.scannerMode = props.getProperty("scannerMode", "automatic");
         config.scannerTerminator = props.getProperty("scannerTerminator", "Enter");
         config.scannerIdleMs = integer(props, "scannerIdleMs", 120, 80, 2000);
@@ -68,12 +66,11 @@ public final class AppConfig {
     }
 
     public void save() throws IOException {
+        actor = defaultActor();
         Properties props = new Properties();
         props.setProperty("sharedRoot", sharedRoot == null ? "" : sharedRoot.toString());
         props.setProperty("deviceId", deviceId);
         props.setProperty("actor", actor);
-        props.setProperty("registeredActor", actor);
-        props.setProperty("actorDisplayName", actorDisplayName);
         props.setProperty("scannerMode", scannerMode);
         props.setProperty("scannerTerminator", scannerTerminator);
         props.setProperty("scannerIdleMs", String.valueOf(scannerIdleMs));
@@ -98,9 +95,30 @@ public final class AppConfig {
     }
 
     private static String defaultActor() {
-        String user = System.getProperty("user.name", "unknown");
-        String domain = System.getenv("USERDOMAIN");
-        return domain == null || domain.trim().length() == 0 ? user : domain + "\\" + user;
+        try {
+            Path whoami = Paths.get("C:\\Windows\\System32\\whoami.exe");
+            if (!Files.isRegularFile(whoami))
+                throw new IllegalStateException("Windows identity provider is unavailable");
+            Process process = new ProcessBuilder(whoami.toString()).redirectErrorStream(true).start();
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            try (InputStream input = process.getInputStream()) {
+                byte[] buffer = new byte[256];
+                int total = 0;
+                int read;
+                while ((read = input.read(buffer)) >= 0) {
+                    total += read;
+                    if (total > 4096) throw new IllegalStateException("Windows identity response is too large");
+                    output.write(buffer, 0, read);
+                }
+            }
+            if (process.waitFor() != 0) throw new IllegalStateException("Windows identity lookup failed");
+            String actor = new String(output.toByteArray(), StandardCharsets.UTF_8).trim();
+            if (actor.length() == 0 || actor.length() > 200 || actor.indexOf('\\') < 1)
+                throw new IllegalStateException("Windows returned an invalid authenticated principal");
+            return actor;
+        } catch (Exception ex) {
+            throw new IllegalStateException("Could not obtain the authenticated Windows principal", ex);
+        }
     }
 
     private static int integer(Properties values, String key, int fallback, int minimum, int maximum) {

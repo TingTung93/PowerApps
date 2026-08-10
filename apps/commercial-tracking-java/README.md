@@ -1,5 +1,11 @@
 # Commercial Tracking
 
+First-time onboarding binds a required readable operator name to the Windows account obtained from
+the process access token before setup or operational APIs are available. The association and
+walkthrough state are stored as immutable per-account records in the synchronized root under
+`configuration\onboarding-users`. A different Windows account adds its own ledger entry without
+replacing existing users. The feature walkthrough may be completed or skipped.
+
 Portable Java 8-compatible release candidate for package receiving and release using a OneDrive-synchronized Teams/SharePoint folder as an immutable event store.
 
 The default interface is a precompiled React/Material UI application served by Java over a loopback-only HTTP endpoint. React, MUI, fonts, icons, CSS, and JavaScript are embedded in the JAR. Test workstations need only Java 8 and an existing modern browser; Node and npm are development-time tools only.

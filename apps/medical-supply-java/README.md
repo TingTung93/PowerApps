@@ -21,6 +21,12 @@ Output: `dist/MedicalSupply-RC.jar`, `run-medical-supply.cmd`, docs, `qualificat
 Copy `dist` to a workstation and launch `run-medical-supply.cmd`. On first run, select the
 synchronized folder. The service binds `127.0.0.1` with an ephemeral port and a random session token.
 
+Before the application can be used, first-time onboarding binds a required readable operator name
+to the Windows account obtained from the process access token. The association and walkthrough state
+are stored as immutable per-account records in the synchronized root under
+`configuration\onboarding-users`. A different Windows account adds its own ledger entry without
+replacing existing users. The feature walkthrough may be completed or skipped.
+
 Classic Swing fallback: `run-medical-supply.cmd --classic-ui`.
 
 ## FDA GUDID

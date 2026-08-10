@@ -50,6 +50,7 @@ public final class BrowserServer {
     private EventStore store;
     private SharedConfigManager sharedConfig;
     private AddressBookStore addressBook;
+    private UserOnboardingLedger userLedger;
     private HttpServer server;
     private String origin;
     private String lastRescanUtc = "";
@@ -99,6 +100,7 @@ public final class BrowserServer {
         store = new EventStore(root, config.localRoot);
         sharedConfig = new SharedConfigManager(root);
         addressBook = new AddressBookStore(root);
+        userLedger = new UserOnboardingLedger(root);
         config.sharedRoot = root.toAbsolutePath().normalize();
         config.save();
         reload();
@@ -124,14 +126,22 @@ public final class BrowserServer {
         }
     }
 
+    private UserOnboardingLedger.State onboarding() {
+        return userLedger == null ? new UserOnboardingLedger.State(config.actor, "", false)
+                : userLedger.state(config.actor);
+    }
+
     private synchronized Map<String, Object> state() {
+        UserOnboardingLedger.State onboarding = onboarding();
         Map<String, Object> value = new LinkedHashMap<String, Object>();
         value.put("configured", store != null);
         value.put("sharedRoot", config.sharedRoot == null ? "" : config.sharedRoot.toString());
         value.put("deviceId", config.deviceId);
         value.put("actor", config.actor);
-        value.put("actorDisplayName", config.actorDisplayName);
-        value.put("identityRegistered", config.actorDisplayName.length() > 0);
+        value.put("actorDisplayName", onboarding.displayName);
+        value.put("identityRegistered", onboarding.displayName.length() > 0);
+        value.put("walkthroughComplete", onboarding.walkthroughComplete);
+        value.put("knownUsers", userLedger == null ? new ArrayList<Object>() : userLedger.users());
         value.put("eventCount", events.size());
         value.put("refreshedUtc", lastRescanUtc);
         value.put("pendingCount", store == null ? 0 : store.pendingCount());
@@ -347,7 +357,7 @@ public final class BrowserServer {
         event.deviceId = config.deviceId;
         event.sessionId = sessionId;
         event.actor = config.actor;
-        event.actorDisplayName = config.actorDisplayName;
+        event.actorDisplayName = onboarding().displayName;
         event.trackingNumber = parsed.getTrackingNumber();
         event.carrier = parsed.getCarrier();
         event.location = location;
@@ -715,14 +725,25 @@ public final class BrowserServer {
     }
 
     private synchronized Map<String, Object> registerIdentity(Map<String, String> request) throws IOException {
-        String displayName = required(request, "displayName");
+        String displayName = required(request, "displayName").trim().replaceAll("\\s+", " ");
+        if (displayName.length() < 2) throw new BadRequest("Enter a name with at least 2 characters.");
         if (displayName.length() > 120) throw new BadRequest("Display name must be 120 characters or fewer.");
-        config.actorDisplayName = displayName;
-        config.save();
+        requireConfigured();
+        UserOnboardingLedger.State current = onboarding();
+        userLedger.append(config.actor, displayName, current.displayName.length() == 0 ? false : current.walkthroughComplete);
         Map<String, Object> response = message("Windows account registered.");
         response.put("windowsAccount", config.actor);
-        response.put("displayName", config.actorDisplayName);
+        response.put("displayName", displayName);
         return response;
+    }
+
+    private synchronized Map<String, Object> completeOnboarding() throws IOException {
+        requireConfigured();
+        UserOnboardingLedger.State current = onboarding();
+        if (current.displayName.length() == 0)
+            throw new BadRequest("Register the signed-in Windows account first.");
+        userLedger.append(config.actor, current.displayName, true);
+        return message("Onboarding completed.");
     }
 
     private synchronized Map<String, Object> saveSharedSettings(Map<String, String> request) throws IOException {
@@ -756,7 +777,7 @@ public final class BrowserServer {
         event.sessionId = sessionId;
         event.streamId = "CONFIGURATION";
         event.actor = config.actor;
-        event.actorDisplayName = config.actorDisplayName;
+        event.actorDisplayName = onboarding().displayName;
         event.notes = notes;
         return event;
     }
@@ -791,7 +812,7 @@ public final class BrowserServer {
         lines.add("Generated UTC: " + Instant.now());
         lines.add("Device: " + config.deviceId);
         lines.add("Actor: " + config.actor);
-        lines.add("Registered display name: " + config.actorDisplayName);
+        lines.add("Registered display name: " + onboarding().displayName);
         lines.add("Shared root: " + (config.sharedRoot == null ? "Not configured" : config.sharedRoot));
         lines.add("Events: " + events.size());
         lines.add("Packages: " + projection.all().size());
@@ -831,7 +852,7 @@ public final class BrowserServer {
         event.deviceId = config.deviceId;
         event.sessionId = sessionId;
         event.actor = config.actor;
-        event.actorDisplayName = config.actorDisplayName;
+        event.actorDisplayName = onboarding().displayName;
         event.trackingNumber = current.trackingNumber;
         event.carrier = current.carrier;
         event.location = current.location;
@@ -922,6 +943,13 @@ public final class BrowserServer {
                 secure(exchange);
                 String path = exchange.getRequestURI().getPath();
                 String method = exchange.getRequestMethod();
+                if (onboarding().displayName.length() == 0
+                        && !"/api/state".equals(path)
+                        && !"/api/configure".equals(path)
+                        && !"/api/identity/register".equals(path)
+                        && !"/api/onboarding/complete".equals(path)
+                        && !"/api/shutdown".equals(path))
+                    throw new BadRequest("Complete operator registration before using Commercial Tracking.");
                 Map<String, Object> response;
                 if ("/api/state".equals(path) && "GET".equals(method)) {
                     response = state();
@@ -957,6 +985,8 @@ public final class BrowserServer {
                     response = preferences(body(exchange));
                 } else if ("/api/identity/register".equals(path) && "POST".equals(method)) {
                     response = registerIdentity(body(exchange));
+                } else if ("/api/onboarding/complete".equals(path) && "POST".equals(method)) {
+                    response = completeOnboarding();
                 } else if ("/api/settings/shared".equals(path) && "POST".equals(method)) {
                     response = saveSharedSettings(body(exchange));
                 } else if ("/api/settings/shared/rollback".equals(path) && "POST".equals(method)) {

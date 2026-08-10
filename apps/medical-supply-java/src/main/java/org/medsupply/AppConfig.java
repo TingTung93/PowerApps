@@ -71,6 +71,9 @@ public final class AppConfig {
     }
 
     public void save() throws IOException {
+        // Re-read the authenticated principal before persisting the binding; callers cannot pin a
+        // friendly name to a forged Java/system-property identity.
+        actor = defaultActor();
         Map<String, Object> values = new LinkedHashMap<String, Object>();
         values.put("sharedRoot", sharedRoot == null ? "" : sharedRoot.toString());
         values.put("deviceId", deviceId);

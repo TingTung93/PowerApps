@@ -40,6 +40,12 @@ import java.util.concurrent.Executors;
 
 public final class CommercialTrackingApp extends JFrame {
     private final AppConfig config;
+
+    private String currentDisplayName() {
+        if (config.sharedRoot == null) return "";
+        try { return new UserOnboardingLedger(config.sharedRoot).state(config.actor).displayName; }
+        catch (IOException ex) { return ""; }
+    }
     private EventStore store;
     private final BarcodeParserChain parser = new BarcodeParserChain();
     private final Projection projection = new Projection();
@@ -285,7 +291,7 @@ public final class CommercialTrackingApp extends JFrame {
         event.deviceId = config.deviceId;
         event.sessionId = sessionId;
         event.actor = config.actor;
-        event.actorDisplayName = config.actorDisplayName;
+        event.actorDisplayName = currentDisplayName();
         event.trackingNumber = parsed.getTrackingNumber();
         event.carrier = parsed.getCarrier();
         event.parserSource = parsed.getSource();
@@ -416,7 +422,7 @@ public final class CommercialTrackingApp extends JFrame {
         event.deviceId = config.deviceId;
         event.sessionId = sessionId;
         event.actor = config.actor;
-        event.actorDisplayName = config.actorDisplayName;
+        event.actorDisplayName = currentDisplayName();
         event.trackingNumber = current.trackingNumber;
         event.carrier = current.carrier;
         event.location = current.location;

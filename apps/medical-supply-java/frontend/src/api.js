@@ -15,6 +15,8 @@ const post = (path, payload) => request(path, { method: 'POST', body: JSON.strin
 
 export const api = {
   state: () => request('/api/state'),
+  registerIdentity: payload => post('/api/identity/register', payload),
+  completeOnboarding: payload => post('/api/onboarding/complete', payload || {}),
   chooseFolder: () => post('/api/choose-folder', {}),
   settings: payload => post('/api/settings', payload),
   distro: payload => post('/api/distro', payload),
