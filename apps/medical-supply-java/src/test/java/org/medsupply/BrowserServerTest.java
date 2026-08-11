@@ -43,6 +43,12 @@ public final class BrowserServerTest {
 
             Map<String, Object> state = get(origin, "/api/state", server.token());
             check(Json.asList(state.get("stock")).size() == 1, "one stock line via api");
+            Map<String, Object> history = post(origin, "/api/item-history", server.token(),
+                    "{\"gtin\":\"00380740000010\",\"lot\":\"L1\",\"expirationIso\":\"2026-11-30\"}");
+            Map<String, Object> historyEvent = Json.asMap(Json.asList(history.get("events")).get(0));
+            check("Browser Test Operator".equals(Json.str(historyEvent, "actorDisplayName")),
+                    "history resolves registered operator name");
+            check(!historyEvent.containsKey("deviceId"), "operator history omits workstation identity");
 
             Files.write(selected.resolve("events").resolve("late-corrupt.json"),
                     "not-json".getBytes(StandardCharsets.UTF_8));

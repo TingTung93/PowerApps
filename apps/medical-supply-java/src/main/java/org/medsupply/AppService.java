@@ -482,7 +482,8 @@ public final class AppService {
             row.put("eventType", event.eventType);
             row.put("occurredUtc", event.occurredUtc);
             row.put("actor", event.actor);
-            row.put("deviceId", event.deviceId);
+            UserOnboardingLedger.State eventUser = userLedger == null ? null : userLedger.state(event.actor);
+            row.put("actorDisplayName", eventUser == null ? "" : eventUser.displayName);
             row.put("change", change);
             row.put("balance", Integer.valueOf(balance));
             row.put("reason", event.payload(SupplyEvents.K_REASON));
@@ -610,14 +611,17 @@ public final class AppService {
         if (gtin == null || gtin.trim().length() == 0) throw new BadRequest("GTIN is required.");
         if (name == null || name.trim().length() == 0)
             throw new BadRequest("Product name is required.");
+        String normalizedSource = source == null ? "MANUAL" : source.trim().toUpperCase();
+        if (!"MANUAL".equals(normalizedSource) && !"GUDID".equals(normalizedSource))
+            throw new BadRequest("Product source must be MANUAL or GUDID.");
         boolean update = projection.catalog().containsKey(gtin);
         if (update && !projection.catalog().get(gtin).active)
             throw new BadRequest("This product is retired. RC1 does not permit silent reactivation.");
         SupplyEvent event = update
                 ? SupplyEvents.productUpdated(identity(), nowIso(), gtin, name, manufacturer,
-                        category, unitPrice, par, notes, source)
+                        category, unitPrice, par, notes, normalizedSource)
                 : SupplyEvents.productRegistered(identity(), nowIso(), gtin, name, manufacturer,
-                        category, unitPrice, par, notes, source);
+                        category, unitPrice, par, notes, normalizedSource);
         boolean queued = appendEvent(event);
         reload();
         return ok(update ? "Product updated." : "Product registered.", queued);

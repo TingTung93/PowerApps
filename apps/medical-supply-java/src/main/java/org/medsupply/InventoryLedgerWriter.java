@@ -26,7 +26,7 @@ public final class InventoryLedgerWriter {
         Collections.sort(rows, Comparator.comparing((StockLine row) -> externalKey(row.itemKey)));
 
         StringBuilder csv = new StringBuilder();
-        csv.append("inventory_key,source_item_key,gtin,lot,expiration_date,product_name,manufacturer,category,quantity,active,unit_price,par_level,last_activity_utc,last_device\r\n");
+        csv.append("inventory_key,source_item_key,gtin,lot,expiration_date,product_name,manufacturer,category,quantity,active,unit_price,par_level,last_activity_utc\r\n");
         for (StockLine row : rows) {
             csv.append(field(externalKey(row.itemKey))).append(',')
                     .append(field(row.itemKey)).append(',').append(field(row.gtin)).append(',')
@@ -35,7 +35,7 @@ public final class InventoryLedgerWriter {
                     .append(field(row.category)).append(',').append(row.quantity).append(',')
                     .append(row.active ? "true" : "false").append(',')
                     .append(Double.toString(row.unitPrice)).append(',').append(row.par).append(',')
-                    .append(field(row.lastEventUtc)).append(',').append(field(row.lastDevice)).append("\r\n");
+                    .append(field(row.lastEventUtc)).append("\r\n");
         }
         byte[] content = csv.toString().getBytes(StandardCharsets.UTF_8);
         if (Files.isRegularFile(target) && Arrays.equals(Files.readAllBytes(target), content)) return target;

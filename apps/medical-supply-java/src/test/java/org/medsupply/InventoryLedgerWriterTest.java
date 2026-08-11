@@ -35,7 +35,7 @@ public final class InventoryLedgerWriterTest {
         StockLine row = new StockLine();
         row.itemKey = key; row.gtin = parts[0]; row.lot = parts[1]; row.expirationIso = "2027-01-31";
         row.quantity = quantity; row.active = active; row.manufacturer = "Maker"; row.category = "Supplies";
-        row.lastEventUtc = "2026-08-10T20:00:00Z"; row.lastDevice = "WS-01";
+        row.lastEventUtc = "2026-08-10T20:00:00Z";
         return row;
     }
 

@@ -520,6 +520,7 @@ function Scan({ state, refresh, setToast }) {
   const scanner = state.settings || {}
   const [mode, setMode] = useState(() => sessionStorage.getItem('medsupply.receiveMode') || 'rapid')
   const [separate, setSeparate] = useState(false)
+  const [smartStacked, setSmartStacked] = useState(true)
   const [capture, setCapture] = useState('')
   const [primary, setPrimary] = useState('')
   const [combined, setCombined] = useState('')
@@ -563,7 +564,7 @@ function Scan({ state, refresh, setToast }) {
     setStatus({ severity: 'success', text: `RECEIVED ${qty} — ${name} · Lot ${result.lot || 'not recorded'} · Expires ${result.expirationIso || 'not recorded'}` }); tone(true)
     await refresh(); reset()
   }
-  const inspect = async barcode => {
+  const inspect = async (barcode, primaryOnly = false) => {
     setBusy(true); setStatus({ severity: 'info', text: 'Reading label…' })
     try {
       const result = await api.previewReceive({ raw: barcode })
@@ -572,6 +573,11 @@ function Scan({ state, refresh, setToast }) {
         manufacturer: catalog.manufacturer || gudid.companyName || '',
         category: catalog.category || (gudid.gmdnTerms || []).join('; ') || '' }
       setCombined(barcode); setPreview(result); setMetadata(details)
+      if (smartStacked && !primaryOnly && !primary && result.gtin && !result.lot && !result.expirationIso) {
+        setPrimary(barcode)
+        setStatus({ severity: 'info', text: 'Primary UDI captured — scan the stacked lot / expiration barcode, or continue with primary only' })
+        focusScanner(); return
+      }
       if (mode === 'rapid' && result.registered) await post(result, barcode, details)
       else setStatus({ severity: result.registered ? 'info' : 'warning',
         text: result.registered ? 'Label ready — verify and receive' : 'New product — complete registration below' })
@@ -597,7 +603,9 @@ function Scan({ state, refresh, setToast }) {
             <MenuItem value="rapid">Rapid — known items</MenuItem><MenuItem value="review">Review every item</MenuItem>
           </Select></FormControl>
         <FormControlLabel control={<Switch checked={separate} onChange={e => { setSeparate(e.target.checked); reset() }} />}
-          label="Label uses a separate lot / expiry barcode" />
+          label="Always capture UDI in two scans" />
+        <FormControlLabel control={<Switch checked={smartStacked} onChange={e => setSmartStacked(e.target.checked)} />}
+          label="Detect stacked UDI automatically" />
       </Stack>
       <Alert severity={status.severity} variant="filled" sx={{ my: 2 }}>
         <Typography variant="h6">{status.text}</Typography>{primary && <Typography variant="body2">Primary captured: {primary}</Typography>}
@@ -607,6 +615,7 @@ function Scan({ state, refresh, setToast }) {
         onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); acceptScan() } }}
         helperText="Scanner Enter, CR/LF, and Tab suffixes are accepted. The field stays ready for the next label." />
       <Stack direction="row" spacing={1} sx={{ mt: 1 }}><Button variant="outlined" disabled={!capture.trim() || busy} onClick={acceptScan}>Process scan</Button>
+        {primary && preview && <Button variant="outlined" disabled={busy} onClick={() => inspect(primary, true)}>Use primary barcode only</Button>}
         {(primary || preview) && <Button onClick={reset}>Cancel item</Button>}</Stack>
       {preview && <Stack spacing={2} sx={{ mt: 3 }}><Divider />
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 1 }}>
@@ -676,10 +685,13 @@ function Issue({ state, refresh, setToast }) {
 }
 
 const BATCH_QUEUE_KEY = 'medsupply.batchScannerQueue'
+const isPrimaryOnlyUdi = value => /^(?:\]C1)?(?:\(01\)|01)\d{14}$/.test(value)
+const isStackedProductionUdi = value => /^(?:\]C1)?(?:\((?:10|11|17|21)\)|(?:10|11|17|21))/.test(value)
 
 function BatchScanner({ refresh, setToast, setView }) {
   const [buffer, setBuffer] = useState('')
   const [posting, setPosting] = useState(false)
+  const [smartStacked, setSmartStacked] = useState(true)
   const [registering, setRegistering] = useState(null)
   const [registration, setRegistration] = useState({ name: '', manufacturer: '', category: '' })
   const [queue, setQueue] = useState(() => {
@@ -701,13 +713,30 @@ function BatchScanner({ refresh, setToast, setView }) {
     const raw = rawValue.trim()
     if (!raw) return
     setQueue(current => {
-      const existing = current.find(item => item.raw === raw && item.status !== 'posted')
+      let prepared = current
+      const last = prepared[prepared.length - 1]
+      if (smartStacked && last?.awaitingStacked && isStackedProductionUdi(raw)) {
+        const combined = `${last.raw}${String.fromCharCode(29)}${raw}`
+        const existing = prepared.slice(0, -1).find(item => item.raw === combined && item.status !== 'posted')
+        if (existing) return prepared.slice(0, -1).map(item => item.id === existing.id
+          ? { ...item, quantity: item.quantity + last.quantity, message: 'Stacked UDI combined' } : item)
+        return prepared.map(item => item.id === last.id
+          ? { ...item, raw: combined, awaitingStacked: false, message: 'Stacked UDI combined' } : item)
+      }
+      if (last?.awaitingStacked) prepared = prepared.map(item => item.id === last.id
+        ? { ...item, awaitingStacked: false, message: 'Primary-only UDI' } : item)
+      const awaitingStacked = smartStacked && isPrimaryOnlyUdi(raw)
+      if (awaitingStacked) return [...prepared, {
+        id: `${Date.now()}-${Math.random()}`, raw, quantity: 1, status: 'queued', awaitingStacked: true,
+        message: 'Primary UDI captured — waiting for stacked production data'
+      }]
+      const existing = prepared.find(item => item.raw === raw && item.status !== 'posted')
       if (existing) {
-        return current.map(item => item.id === existing.id
+        return prepared.map(item => item.id === existing.id
           ? { ...item, quantity: item.quantity + 1, status: 'queued', message: '' }
           : item)
       }
-      return [...current, {
+      return [...prepared, {
         id: `${Date.now()}-${Math.random()}`,
         raw,
         quantity: 1,
@@ -776,7 +805,8 @@ function BatchScanner({ refresh, setToast, setView }) {
   }
   const saveRegistration = async () => {
     try {
-      await api.register({ gtin: registering.gtin, ...registration, source: 'MANUAL' })
+      const source = registering.suggestion?.found ? 'GUDID' : 'MANUAL'
+      await api.register({ gtin: registering.gtin, ...registration, source })
       updateItem(registering.id, { status: 'queued', message: 'Registered — ready to post' })
       setRegistering(null); setToast('Product registered; batch position preserved', 'success')
     } catch (error) { setToast(error.message, 'error') }
@@ -801,7 +831,11 @@ function BatchScanner({ refresh, setToast, setView }) {
         release the scanner memory, then review the queue before posting.
       </Alert>
       <Card><CardContent>
-        <Typography variant="h6" gutterBottom>Scanner capture</Typography>
+        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }}>
+          <Typography variant="h6" gutterBottom>Scanner capture</Typography>
+          <FormControlLabel control={<Switch checked={smartStacked} onChange={event => setSmartStacked(event.target.checked)} />}
+            label="Combine stacked UDI automatically" />
+        </Stack>
         <TextField autoFocus fullWidth multiline minRows={3} label="Release stored scans here"
           value={buffer} onChange={event => acceptRelease(event.target.value)}
           onKeyDown={event => {
@@ -810,7 +844,7 @@ function BatchScanner({ refresh, setToast, setView }) {
               finishBuffer()
             }
           }}
-          helperText="Each terminator adds one scan. Repeated identical scans are combined into a quantity." />
+          helperText="Each terminator adds one scan. Stacked primary and production symbols are paired; repeated completed UDIs are combined into a quantity." />
         <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
           <Button variant="outlined" disabled={!buffer.trim()} onClick={finishBuffer}>Add current scan</Button>
           <Chip label={`${queue.length} queue lines`} />
@@ -849,6 +883,9 @@ function BatchScanner({ refresh, setToast, setView }) {
       </CardContent></Card>
       <Dialog open={!!registering} onClose={() => setRegistering(null)} fullWidth maxWidth="sm">
         <DialogTitle>Register product without leaving batch</DialogTitle><DialogContent dividers><Stack spacing={2}>
+          <Alert severity={registering?.suggestion?.found ? 'success' : 'info'}>
+            Definition source: <b>{registering?.suggestion?.found ? 'FDA AccessGUDID' : 'Manual entry'}</b>
+          </Alert>
           <TextField label="GTIN" value={registering?.gtin || ''} disabled />
           <TextField autoFocus label="Product name" value={registration.name} onChange={e => setRegistration(v => ({ ...v, name: e.target.value }))} />
           <TextField label="Manufacturer" value={registration.manufacturer} onChange={e => setRegistration(v => ({ ...v, manufacturer: e.target.value }))} />
@@ -978,13 +1015,14 @@ function Inventory({ state, run }) {
           {historyError && <Alert severity="error" sx={{ mb: 2 }}>{historyError}</Alert>}
           <Table size="small">
             <TableHead><TableRow><TableCell>Date and time</TableCell><TableCell>Change</TableCell>
-              <TableCell>Balance</TableCell><TableCell>User / workstation</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
+              <TableCell>Balance</TableCell><TableCell>Operator</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
             <TableBody>{history.map((event, index) => <TableRow key={`${event.occurredUtc}-${index}`}>
               <TableCell>{new Date(event.occurredUtc).toLocaleString()}</TableCell>
               <TableCell><Typography variant="body2" fontWeight={600}>{eventLabel(event.eventType)}</Typography>
                 <Typography variant="caption" color="text.secondary">{event.change || '—'}</Typography></TableCell>
               <TableCell>{event.balance}</TableCell>
-              <TableCell>{event.actor || 'Unknown'}<Typography variant="caption" color="text.secondary" display="block">{event.deviceId}</Typography></TableCell>
+              <TableCell><Typography variant="body2" fontWeight={600}>{event.actorDisplayName || 'Name not registered'}</Typography>
+                <Typography variant="caption" color="text.secondary">{event.actor || 'Unknown Windows account'}</Typography></TableCell>
               <TableCell>{event.reason || (event.barcode ? 'Barcode receipt' : '—')}</TableCell>
             </TableRow>)}</TableBody>
           </Table>
@@ -1310,7 +1348,7 @@ function Settings({ state, run }) {
 }
 
 function Registration({ state, run }) {
-  const emptyRegistration = { gtin: '', name: '', manufacturer: '', category: '', unitPrice: '', par: '', notes: '' }
+  const emptyRegistration = { gtin: '', name: '', manufacturer: '', category: '', unitPrice: '', par: '', notes: '', source: 'MANUAL' }
   const [form, setForm] = useState(() => {
     try {
       return { ...emptyRegistration, ...JSON.parse(sessionStorage.getItem('medsupply.registrationDraft') || '{}') }
@@ -1329,7 +1367,7 @@ function Registration({ state, run }) {
     try {
       const r = await api.gudid({ gtin: form.gtin })
       if (r.lookupFailed) throw new Error(r.error || 'GUDID lookup failed')
-      if (r.enabled && r.found) setForm(f => ({ ...f, name: r.name || f.name, manufacturer: r.manufacturer || f.manufacturer, category: r.category || f.category }))
+      if (r.enabled && r.found) setForm(f => ({ ...f, name: r.name || f.name, manufacturer: r.manufacturer || f.manufacturer, category: r.category || f.category, source: 'GUDID' }))
       if (r.enabled && !r.found) setLookupError('No GUDID record was found for this GTIN.')
     } catch (e) { setLookupError(e.message) }
   }
@@ -1338,7 +1376,7 @@ function Registration({ state, run }) {
       ...form,
       unitPrice: form.unitPrice || '0',
       par: form.par === '' ? '-1' : form.par,
-      source: 'MANUAL'
+      source: form.source === 'GUDID' ? 'GUDID' : 'MANUAL'
     })
     sessionStorage.removeItem('medsupply.registrationDraft')
     setForm(emptyRegistration)
@@ -1356,6 +1394,9 @@ function Registration({ state, run }) {
           <TextField fullWidth size="small" label="GTIN" value={form.gtin} onChange={e => set('gtin', e.target.value)} />
           <Button onClick={lookup}>GUDID lookup</Button>
         </Stack>
+        <Alert severity={form.source === 'GUDID' ? 'success' : 'info'}>
+          Definition source: <b>{form.source === 'GUDID' ? 'FDA AccessGUDID' : 'Manual entry'}</b>
+        </Alert>
         <TextField size="small" label="Name" value={form.name} onChange={e => set('name', e.target.value)} />
         <TextField size="small" label="Manufacturer" value={form.manufacturer} onChange={e => set('manufacturer', e.target.value)} />
         <TextField size="small" label="Category" value={form.category} onChange={e => set('category', e.target.value)}

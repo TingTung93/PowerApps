@@ -19,6 +19,11 @@ public final class AppServiceStockTest {
         check(Boolean.TRUE.equals(unknown.get("needsRegistration")), "unknown needs registration");
         check(svc.stock().isEmpty(), "nothing written yet");
 
+        boolean invalidSource = false;
+        try { svc.registerProduct("999", "Invalid", "", "", 0, -1, "", "INVENTED"); }
+        catch (AppService.BadRequest ex) { invalidSource = true; }
+        check(invalidSource, "registration source is constrained");
+
         svc.registerProduct("00380740000010", "Stent", "Abbott", "Coronary stent", 10.0, 4, "", "MANUAL");
         Map<String, Object> received = svc.receive(raw, 5, false);
         check(Boolean.TRUE.equals(received.get("ok")), "received ok");

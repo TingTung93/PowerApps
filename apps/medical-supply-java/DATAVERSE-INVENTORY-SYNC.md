@@ -9,6 +9,12 @@ rebuild authority; Dataverse is a downstream operational view.
 Do not let people, Excel, Power Automate, or Dataverse write back to the CSV. Corrections start in the
 Medical Supply application and flow outward through a new audited event.
 
+The Java application has no Dataverse permissions, credentials, connector, or service account. Its
+integration responsibility ends when it atomically publishes CSV files into the approved
+Teams-synchronized folder. The Dataverse table and Power Automate flow must be created, authorized,
+owned, and monitored separately by someone with the required Microsoft 365 permissions. The medical
+supply application continues to operate when that downstream integration is absent or unavailable.
+
 ## Dataverse table
 
 Create a `Medical Supply Inventory` table with these columns. Publisher prefixes are omitted.
@@ -28,7 +34,6 @@ Create a `Medical Supply Inventory` table with these columns. Publisher prefixes
 | `unit_price` | Currency or decimal | No | Confirm local currency policy before using Currency. |
 | `par_level` | Whole number | No | `-1` means no PAR is configured; map it to null if preferred. |
 | `last_activity_utc` | Date and time, time-zone independent | Yes | Used to reject stale updates. |
-| `last_device` | Text (100) | No | Workstation that produced the latest inventory event. |
 
 ## Flow outline
 
