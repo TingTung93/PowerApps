@@ -47,6 +47,25 @@ public final class ManifestWriterTest {
             String doc = new String(readAll(zip, zip.getEntry("word/document.xml")), StandardCharsets.UTF_8);
             check(doc.contains("2026-07-15"), "scoped date in docx");
             check(doc.contains(id), "manifest identity in docx");
+            check(!doc.contains("w:orient=\"landscape\""), "manifest uses portrait page");
+            check(doc.contains("w:tblLayout w:type=\"fixed\""), "manifest uses fixed table layout");
+            check(doc.contains("w:tblHeader"), "column header repeats across pages");
+            check(doc.contains("w:fill=\"1F2937\""), "column header has high-contrast charcoal shading");
+            check(doc.contains("w:cantSplit"), "package rows do not split across pages");
+            if (detailed) {
+                check(doc.contains("Recorded by"), "manifest labels the accountable user column");
+                check(doc.contains("Test Operator"), "manifest includes readable operator name");
+                check(doc.contains("Consignee: Jamie Lee"), "manifest includes encoded consignee details");
+                check(doc.contains("Consignor / return-to: Morgan Reed"), "manifest includes encoded consignor details");
+            }
+            check(!doc.contains(">Device<"), "manifest omits device column");
+            check(!doc.contains("UTC UTC"), "UTC label appears only once");
+            if (detailed) {
+                check(doc.contains("wp:extent cx=\"609600\" cy=\"609600\""), "package QR is sized to fit its cell");
+                check(doc.contains("w:gridCol w:w=\"9000\""), "details column has readable portrait width");
+                check(doc.contains("w:gridCol w:w=\"1300\""), "QR column has reserved width");
+            }
+            check(zip.getEntry("word/styles.xml") != null, "docx styles part");
         }
         check(result.checksum.equals(ManifestWriter.checksum(result.path)), "checksum computed over docx");
     }
@@ -103,6 +122,17 @@ public final class ManifestWriterTest {
         event.location = "Main Receiving";
         event.recipient = recipient;
         event.deviceId = "WS-TEST";
+        event.actor = "DOMAIN\\test.user";
+        event.actorDisplayName = "Test Operator";
+        event.labelFormat = "GS1 Data Matrix";
+        event.consigneeName = "Jamie Lee";
+        event.consigneeCompany = "North Clinic";
+        event.consigneeAddress = "100 Main St, Seattle, WA";
+        event.consigneePostalCode = "98101";
+        event.consignorName = "Morgan Reed";
+        event.consignorCompany = "Supply Warehouse";
+        event.consignorAddress = "50 Industrial Way, Tacoma, WA";
+        event.consignorPostalCode = "98402";
         return event;
     }
 

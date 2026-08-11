@@ -17,6 +17,12 @@ The default interface is a precompiled React/Material UI application served by J
 
 Operator quick start: sign in with your own Windows account, ensure the approved OneDrive folder is locally available, launch `run-commercial-tracking.cmd`, enter the required readable operator name, and complete or skip the walkthrough. Confirm every scan from the application result—not only the scanner beep—and resolve Attention items before ending the session.
 
+## Dataverse package register
+
+The application maintains a privacy-safe CSV projection at `exports/package-register.csv` under the shared Commercial Tracking root. Point the Dataverse/OneDrive integration at this stable path. The file contains tracking number, carrier, first received UTC time, local received date, public facility status, and last activity UTC time. It deliberately excludes recipient names and encoded shipping addresses.
+
+The CSV is rebuilt atomically from the immutable event ledger after each successful rescan and is not rewritten when its content is unchanged. Treat it as read-only; corrections must be made through audited application workflows. Active browser workstations rescan the shared ledger every 15 seconds.
+
 ## Build
 
 Requirements:

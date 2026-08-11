@@ -14,6 +14,16 @@ public final class JsonFlatTest {
             JsonFlat.read("{\"value\":unquoted}");
             throw new AssertionError("invalid primitive accepted");
         } catch (IllegalArgumentException expected) { }
+        TrackingEvent event = new TrackingEvent();
+        event.trackingNumber = "SHIP-SCHEMA-1";
+        event.consigneeName = "Jamie Lee";
+        event.consigneeAddress = "100 Main St, Seattle, WA";
+        event.consignorCompany = "Supply Warehouse";
+        event.routingCode = "SEA-NORTH-04";
+        TrackingEvent decoded = EventJson.read(EventJson.write(event));
+        check("Jamie Lee".equals(decoded.consigneeName), "consignee schema round trip");
+        check("Supply Warehouse".equals(decoded.consignorCompany), "consignor schema round trip");
+        check("SEA-NORTH-04".equals(decoded.routingCode), "routing schema round trip");
         System.out.println("JsonFlatTest: PASS");
     }
 

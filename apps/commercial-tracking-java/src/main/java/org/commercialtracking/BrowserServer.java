@@ -119,6 +119,10 @@ public final class BrowserServer {
         errors.addAll(loaded.errors);
         warnings.addAll(loaded.warnings);
         projection.replay(events);
+        if (errors.isEmpty()) {
+            try { new PackageRegisterWriter().write(store.getSharedRoot(), projection.all(), ZoneId.systemDefault()); }
+            catch (IOException ex) { warnings.add("Package register was not updated: " + ex.getMessage()); }
+        }
         lastRescanUtc = Instant.now().toString();
         session.clear();
         for (TrackingEvent event : events) {
@@ -136,6 +140,8 @@ public final class BrowserServer {
         Map<String, Object> value = new LinkedHashMap<String, Object>();
         value.put("configured", store != null);
         value.put("sharedRoot", config.sharedRoot == null ? "" : config.sharedRoot.toString());
+        value.put("packageRegisterPath", store == null ? ""
+                : store.getSharedRoot().resolve(PackageRegisterWriter.RELATIVE_PATH).toString());
         value.put("deviceId", config.deviceId);
         value.put("actor", config.actor);
         value.put("actorDisplayName", onboarding.displayName);
@@ -225,6 +231,7 @@ public final class BrowserServer {
             row.put("manifestId", state.manifestId);
             row.put("receivedUtc", state.receivedUtc);
             row.put("receivedDate", TimeFormat.date(state.receivedUtc, ZoneId.systemDefault()));
+            putShippingDetails(row, state);
             values.add(row);
         }
         return values;
@@ -371,6 +378,18 @@ public final class BrowserServer {
         event.packageCount = value(parsed.getMetadata(), "packageCount", "");
         event.addressee = value(parsed.getMetadata(), "addressee", "");
         event.address = value(parsed.getMetadata(), "shipToAddress1", "");
+        event.labelFormat = value(parsed.getMetadata(), "labelType", "");
+        event.consigneeName = firstValue(parsed.getMetadata(), "shipToContact", "consigneeName", "addressee");
+        event.consigneeCompany = value(parsed.getMetadata(), "shipToCompany", "");
+        event.consigneeAddress = joinedValues(parsed.getMetadata(), "shipToAddress1", "shipToAddress2",
+                "shipToSuburb", "shipToLocality", "shipToRegion");
+        event.consigneePostalCode = firstValue(parsed.getMetadata(), "shipToPostalCode", "shipToCountryAndPostalCode");
+        event.consignorName = value(parsed.getMetadata(), "returnToContact", "");
+        event.consignorCompany = value(parsed.getMetadata(), "returnToCompany", "");
+        event.consignorAddress = joinedValues(parsed.getMetadata(), "returnToAddress1", "returnToAddress2",
+                "returnToSuburb", "returnToLocality", "returnToRegion");
+        event.consignorPostalCode = value(parsed.getMetadata(), "returnToPostalCode", "");
+        event.routingCode = value(parsed.getMetadata(), "routingCode", "");
         return event;
     }
 
@@ -554,6 +573,19 @@ public final class BrowserServer {
             row.recipient = current.recipient;
             row.occurredUtc = current.lastEventUtc;
             row.deviceId = current.lastDevice;
+            row.actor = source.actor;
+            row.actorDisplayName = source.actorDisplayName;
+            row.labelFormat = current.labelFormat;
+            row.consigneeName = current.consigneeName;
+            row.consigneeCompany = current.consigneeCompany;
+            row.consigneeAddress = current.consigneeAddress;
+            row.consigneePostalCode = current.consigneePostalCode;
+            row.consignorName = current.consignorName;
+            row.consignorCompany = current.consignorCompany;
+            row.consignorAddress = current.consignorAddress;
+            row.consignorPostalCode = current.consignorPostalCode;
+            row.shippingService = current.shippingService;
+            row.routingCode = current.routingCode;
             membership.add(row);
             TrackingEvent prepared = manualEvent("MANIFEST_PREPARED", current, current.recipient,
                     "Included package event " + current.lastEventId);
@@ -898,9 +930,24 @@ public final class BrowserServer {
             row.put("manifestId", state.manifestId);
             row.put("receivedUtc", state.receivedUtc);
             row.put("receivedDate", TimeFormat.date(state.receivedUtc, ZoneId.systemDefault()));
+            putShippingDetails(row, state);
             values.add(row);
         }
         return values;
+    }
+
+    private static void putShippingDetails(Map<String, Object> row, PackageState state) {
+        row.put("labelFormat", state.labelFormat);
+        row.put("consigneeName", state.consigneeName);
+        row.put("consigneeCompany", state.consigneeCompany);
+        row.put("consigneeAddress", state.consigneeAddress);
+        row.put("consigneePostalCode", state.consigneePostalCode);
+        row.put("consignorName", state.consignorName);
+        row.put("consignorCompany", state.consignorCompany);
+        row.put("consignorAddress", state.consignorAddress);
+        row.put("consignorPostalCode", state.consignorPostalCode);
+        row.put("shippingService", state.shippingService);
+        row.put("routingCode", state.routingCode);
     }
 
     private static Map<String, Object> message(String text) {
@@ -918,6 +965,25 @@ public final class BrowserServer {
     private static String value(Map<String, String> values, String key, String fallback) {
         String value = values.get(key);
         return value == null ? fallback : value.trim();
+    }
+
+    private static String firstValue(Map<String, String> values, String... keys) {
+        for (String key : keys) {
+            String candidate = value(values, key, "");
+            if (candidate.length() > 0) return candidate;
+        }
+        return "";
+    }
+
+    private static String joinedValues(Map<String, String> values, String... keys) {
+        StringBuilder result = new StringBuilder();
+        for (String key : keys) {
+            String candidate = value(values, key, "");
+            if (candidate.length() == 0) continue;
+            if (result.length() > 0) result.append(", ");
+            result.append(candidate);
+        }
+        return result.toString();
     }
 
     private static int boundedInteger(Map<String, String> values, String key, int fallback, int min, int max) {
@@ -952,6 +1018,7 @@ public final class BrowserServer {
                     throw new BadRequest("Complete operator registration before using Commercial Tracking.");
                 Map<String, Object> response;
                 if ("/api/state".equals(path) && "GET".equals(method)) {
+                    reload();
                     response = state();
                 } else if ("/api/scan".equals(path) && "POST".equals(method)) {
                     response = scan(body(exchange));

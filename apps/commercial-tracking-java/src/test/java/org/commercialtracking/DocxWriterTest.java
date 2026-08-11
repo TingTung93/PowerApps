@@ -38,6 +38,8 @@ public final class DocxWriterTest {
             String xml = new String(readAll(zip, zip.getEntry("word/document.xml")), StandardCharsets.UTF_8);
             check(xml.contains("<w:tbl>"), "table element");
             check(xml.contains("<w:drawing>"), "inline drawing");
+            check(xml.contains("<w:jc w:val=\"center\"/>"), "table image is centered");
+            check(zip.getEntry("word/styles.xml") != null, "styles part");
         }
         System.out.println("DocxWriterTest: PASS");
     }

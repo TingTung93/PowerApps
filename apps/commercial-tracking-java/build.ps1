@@ -81,6 +81,8 @@ if (-not $SkipTests) {
     if ($LASTEXITCODE -ne 0) { throw "Time format tests failed." }
     & java -cp "$classes;$testClasses" org.commercialtracking.AddressBookStoreTest
     if ($LASTEXITCODE -ne 0) { throw "Address book tests failed." }
+    & java -cp "$classes;$testClasses" org.commercialtracking.PackageRegisterWriterTest
+    if ($LASTEXITCODE -ne 0) { throw "Package register tests failed." }
     & java -cp "$classes;$testClasses" org.commercialtracking.AppConfigTest
     if ($LASTEXITCODE -ne 0) { throw "Application configuration tests failed." }
     & java -cp "$classes;$testClasses" org.commercialtracking.UserOnboardingLedgerTest

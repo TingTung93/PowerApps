@@ -41,7 +41,9 @@ public final class EventJson {
                 "sessionId", "streamId", "windowsAccount", "displayName", "observedRevision", "trackingNumber",
                 "carrier", "location", "recipient", "status", "parserSource", "parserConfidence",
                 "weight", "packageCount", "addressee", "address", "notes", "referenceEventId",
-                "manifestId", "rawBarcodeHash", "rawBarcode"
+                "labelFormat", "consigneeName", "consigneeCompany", "consigneeAddress", "consigneePostalCode",
+                "consignorName", "consignorCompany", "consignorAddress", "consignorPostalCode",
+                "shippingService", "routingCode", "manifestId", "rawBarcodeHash", "rawBarcode"
         };
         for (String key : keys) {
             String value = findValue(json, key);

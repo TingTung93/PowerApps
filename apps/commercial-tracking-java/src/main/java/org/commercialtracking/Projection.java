@@ -83,6 +83,17 @@ public final class Projection {
         if (event.carrier.length() > 0) state.carrier = event.carrier;
         if (event.location.length() > 0) state.location = event.location;
         if (event.recipient.length() > 0) state.recipient = event.recipient;
+        if (event.labelFormat.length() > 0) state.labelFormat = event.labelFormat;
+        if (event.consigneeName.length() > 0) state.consigneeName = event.consigneeName;
+        if (event.consigneeCompany.length() > 0) state.consigneeCompany = event.consigneeCompany;
+        if (event.consigneeAddress.length() > 0) state.consigneeAddress = event.consigneeAddress;
+        if (event.consigneePostalCode.length() > 0) state.consigneePostalCode = event.consigneePostalCode;
+        if (event.consignorName.length() > 0) state.consignorName = event.consignorName;
+        if (event.consignorCompany.length() > 0) state.consignorCompany = event.consignorCompany;
+        if (event.consignorAddress.length() > 0) state.consignorAddress = event.consignorAddress;
+        if (event.consignorPostalCode.length() > 0) state.consignorPostalCode = event.consignorPostalCode;
+        if (event.shippingService.length() > 0) state.shippingService = event.shippingService;
+        if (event.routingCode.length() > 0) state.routingCode = event.routingCode;
         state.lastEventUtc = event.occurredUtc;
         state.lastDevice = event.deviceId;
         state.lastEventId = event.eventId;

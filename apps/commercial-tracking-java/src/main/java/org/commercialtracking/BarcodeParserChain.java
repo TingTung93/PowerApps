@@ -78,7 +78,10 @@ public final class BarcodeParserChain implements BarcodeParser {
         Matcher count = PACKAGE_COUNT.matcher(flattened);
         if (count.find()) meta.put("packageCount", count.group(1));
         Matcher name = ADDRESS_NAME.matcher(flattened);
-        if (name.find()) meta.put("addressee", name.group(1).trim());
+        if (name.find()) {
+            meta.put("addressee", name.group(1).trim());
+            meta.put("consigneeName", name.group(1).trim());
+        }
 
         Matcher tracking = ANSI_TRACKING.matcher(raw);
         if (tracking.find()) {
@@ -122,6 +125,14 @@ public final class BarcodeParserChain implements BarcodeParser {
         copy(elements, meta, "4304", "shipToSuburb");
         copy(elements, meta, "4305", "shipToLocality");
         copy(elements, meta, "4306", "shipToRegion");
+        copy(elements, meta, "4310", "returnToCompany");
+        copy(elements, meta, "4311", "returnToContact");
+        copy(elements, meta, "4312", "returnToAddress1");
+        copy(elements, meta, "4313", "returnToAddress2");
+        copy(elements, meta, "4314", "returnToSuburb");
+        copy(elements, meta, "4315", "returnToLocality");
+        copy(elements, meta, "4316", "returnToRegion");
+        copy(elements, meta, "4318", "returnToPostalCode");
 
         String tracking = first(elements, "401", "402", "00");
         if (tracking.length() == 0) return empty("GS1_WITHOUT_SHIPMENT_ID");
@@ -166,8 +177,8 @@ public final class BarcodeParserChain implements BarcodeParser {
     }
 
     private AiDef identifyAi(String value, int index) {
-        String[] variable = {"4300","4301","4302","4303","4304","4305","4306","401","403","420","421","10","21","30","37"};
-        int[] max =          {70,    70,    70,    70,    70,    70,    70,    30,   30,   20,   15,   20,  20,  8,   8};
+        String[] variable = {"4300","4301","4302","4303","4304","4305","4306","4310","4311","4312","4313","4314","4315","4316","4318","401","403","420","421","10","21","30","37"};
+        int[] max =          {70,    70,    70,    70,    70,    70,    70,    70,    70,    70,    70,    70,    70,    70,    20,    30,   30,   20,   15,   20,  20,  8,   8};
         for (int i = 0; i < variable.length; i++) {
             if (value.startsWith(variable[i], index)) return new AiDef(variable[i], -1, max[i]);
         }

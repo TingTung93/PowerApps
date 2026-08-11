@@ -63,6 +63,7 @@ public final class ManifestWriter {
                 .append("<style>body{font:12px Segoe UI,Arial;margin:24px}h1{font-size:20px}h2{font-size:15px;margin-top:20px}")
                 .append("table{width:100%;border-collapse:collapse;margin-top:8px}")
                 .append("th,td{border:1px solid #999;padding:6px;text-align:left;vertical-align:top}")
+                .append(".shipping{margin-top:5px;padding:5px 7px;background:#eee;color:#111827;border-left:3px solid #6b7280;font-size:11px;line-height:1.35}")
                 .append(".header{display:flex;justify-content:space-between;align-items:flex-start}")
                 .append("@media print{button{display:none}}</style></head><body>")
                 .append("<button onclick=\"window.print()\">Print / Save</button>")
@@ -87,28 +88,16 @@ public final class ManifestWriter {
         Files.write(htmlOutput, html.toString().getBytes(StandardCharsets.UTF_8));
 
         DocxWriter docx = new DocxWriter();
-        docx.heading(title);
-        docx.paragraph("Manifest ID: " + manifestId);
-        docx.paragraph((custody ? "Recipient: " : "Location: ") + scope);
-        docx.paragraph("Date: " + date);
-        docx.paragraph("Prepared: " + preparedLocal);
-        docx.paragraph("Prepared UTC: " + preparedUtc);
-        docx.paragraph("Packages: " + events.size());
-        List<List<DocxWriter.Cell>> headerRows = new ArrayList<List<DocxWriter.Cell>>();
-        List<DocxWriter.Cell> headerRow = new ArrayList<DocxWriter.Cell>();
-        headerRow.add(DocxWriter.Cell.text("Manifest QR"));
-        headerRow.add(DocxWriter.Cell.image(headerPng, 120, 120));
-        headerRows.add(headerRow);
-        docx.table(headerRows);
+        docx.manifestHeader(title, manifestId, custody ? "Recipient scope" : "Receiving location", scope,
+                date, preparedLocal, preparedUtc, events.size(), DocxWriter.Cell.image(headerPng, 104, 104));
         if (!detailed)
-            docx.paragraph("Per-package QR codes are omitted at high density (more than 20 packages).");
+            docx.notice("Package QR codes are omitted when a manifest contains more than 20 packages so tracking numbers remain readable.");
         int dnum = 1;
         for (Section section : sections) {
-            if (custody) docx.heading(section.name);
+            if (custody) docx.sectionHeading("Recipient: " + section.name);
             dnum = docxTable(docx, section.events, detailed, dnum, zone, timeFormat);
         }
-        docx.paragraph("I acknowledge the package accountability represented above.");
-        docx.paragraph("Operator/recipient signature: ____________________  Date: __________");
+        docx.signatureBlock("I acknowledge that the package information above is complete and accurate for this manifest.");
         docx.save(output);
 
         if (!Boolean.getBoolean("commercialtracking.noDesktop") && Desktop.isDesktopSupported())
@@ -120,14 +109,15 @@ public final class ManifestWriter {
                                  ZoneId zone, String timeFormat) {
         if (detailed) {
             html.append("<table class=\"detailed\"><thead><tr><th>#</th><th>Tracking</th><th>Carrier</th>")
-                    .append("<th>Location</th><th>Recipient</th><th>Recorded</th><th>Device</th><th>QR</th>")
+                    .append("<th>Location</th><th>Recipient</th><th>Recorded</th><th>Recorded by</th><th>QR</th>")
                     .append("</tr></thead><tbody>");
             for (TrackingEvent event : events) {
                 html.append("<tr><td>").append(number++).append("</td><td>").append(escape(event.trackingNumber))
+                        .append(shippingSummary(event) == null ? "" : "<div class=\"shipping\">" + escape(shippingSummary(event)) + "</div>")
                         .append("</td><td>").append(escape(event.carrier)).append("</td><td>").append(escape(event.location))
                         .append("</td><td>").append(escape(event.recipient)).append("</td><td>")
                         .append(escape(TimeFormat.prepared(event.occurredUtc, zone, timeFormat)))
-                        .append("</td><td>").append(escape(event.deviceId)).append("</td><td>")
+                        .append("</td><td>").append(escape(operatorName(event))).append("</td><td>")
                         .append(qrSvg(QrCode.encode(event.trackingNumber), 72)).append("</td></tr>");
             }
             html.append("</tbody></table>");
@@ -155,18 +145,18 @@ public final class ManifestWriter {
                                  ZoneId zone, String timeFormat) {
         List<List<DocxWriter.Cell>> rows = new ArrayList<List<DocxWriter.Cell>>();
         if (detailed) {
-            rows.add(cells("#", "Tracking", "Carrier", "Location", "Recipient", "Recorded", "Device", "QR"));
+            rows.add(cells("#", "Package and transaction details", "QR"));
             for (TrackingEvent event : events) {
                 List<DocxWriter.Cell> row = new ArrayList<DocxWriter.Cell>();
                 row.add(DocxWriter.Cell.text(String.valueOf(number++)));
-                row.add(DocxWriter.Cell.text(event.trackingNumber));
-                row.add(DocxWriter.Cell.text(event.carrier));
-                row.add(DocxWriter.Cell.text(event.location));
-                row.add(DocxWriter.Cell.text(event.recipient));
-                row.add(DocxWriter.Cell.text(TimeFormat.prepared(event.occurredUtc, zone, timeFormat)));
-                row.add(DocxWriter.Cell.text(event.deviceId));
+                String primary = event.trackingNumber + "  |  " + emptyAs(event.carrier, "Unknown carrier")
+                        + "  |  " + TimeFormat.prepared(event.occurredUtc, zone, timeFormat);
+                String secondary = "Location: " + emptyAs(event.location, "Not recorded")
+                        + "  |  Recipient: " + emptyAs(event.recipient, "Unassigned")
+                        + "  |  Recorded by: " + operatorName(event);
+                row.add(DocxWriter.Cell.details(primary, secondary, shippingSummary(event)));
                 try {
-                    row.add(DocxWriter.Cell.image(QrCode.encode(event.trackingNumber).toPng(4, 2), 72, 72));
+                    row.add(DocxWriter.Cell.image(QrCode.encode(event.trackingNumber).toPng(5, 4), 64, 64));
                 } catch (IOException ex) {
                     throw new IllegalStateException("QR rendering failed for " + event.trackingNumber, ex);
                 }
@@ -181,7 +171,10 @@ public final class ManifestWriter {
                 rows.add(row);
             }
         }
-        docx.table(rows);
+        if (detailed)
+            docx.professionalTable(rows, new int[] { 500, 9000, 1300 }, 1, 1080);
+        else
+            docx.professionalTable(rows, new int[] { 700, 10100 }, 1, 420);
         return number;
     }
 
@@ -189,6 +182,45 @@ public final class ManifestWriter {
         List<DocxWriter.Cell> row = new ArrayList<DocxWriter.Cell>();
         for (String header : headers) row.add(DocxWriter.Cell.text(header));
         return row;
+    }
+
+    private static String operatorName(TrackingEvent event) {
+        String display = event.actorDisplayName == null ? "" : event.actorDisplayName.trim();
+        if (display.length() > 0) return display;
+        String account = event.actor == null ? "" : event.actor.trim();
+        return account.length() > 0 ? account : "Unknown user";
+    }
+
+    private static String emptyAs(String value, String fallback) {
+        return value == null || value.trim().length() == 0 ? fallback : value.trim();
+    }
+
+    private static String shippingSummary(TrackingEvent event) {
+        List<String> parts = new ArrayList<String>();
+        String consignee = party(event.consigneeName, event.consigneeCompany,
+                event.consigneeAddress, event.consigneePostalCode);
+        String consignor = party(event.consignorName, event.consignorCompany,
+                event.consignorAddress, event.consignorPostalCode);
+        if (consignee.length() > 0) parts.add("Consignee: " + consignee);
+        if (consignor.length() > 0) parts.add("Consignor / return-to: " + consignor);
+        if (event.shippingService != null && event.shippingService.trim().length() > 0)
+            parts.add("Service: " + event.shippingService.trim());
+        if (event.routingCode != null && event.routingCode.trim().length() > 0)
+            parts.add("Routing: " + event.routingCode.trim());
+        if (parts.isEmpty()) return null;
+        StringBuilder value = new StringBuilder();
+        for (String part : parts) { if (value.length() > 0) value.append("  |  "); value.append(part); }
+        return value.toString();
+    }
+
+    private static String party(String name, String company, String address, String postal) {
+        StringBuilder value = new StringBuilder();
+        for (String item : new String[] { name, company, address, postal }) {
+            if (item == null || item.trim().length() == 0) continue;
+            if (value.length() > 0) value.append(", ");
+            value.append(item.trim());
+        }
+        return value.toString();
     }
 
     private static String qrSvg(QrCode qr, int px) {

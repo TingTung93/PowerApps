@@ -15,6 +15,8 @@ public final class ProjectionTest {
         check(state != null, "package present after receive");
         check("2026-08-04T14:00:00Z".equals(state.receivedUtc),
                 "receivedUtc from first receive = " + state.receivedUtc);
+        check("Jamie Lee".equals(state.consigneeName), "consignee retained in package details");
+        check("100 Main St".equals(state.consigneeAddress), "consignee address retained in package details");
 
         // A later receive for the same package must NOT overwrite the original received timestamp.
         events.add(received("1Z999AA10123456784", "2026-08-05T09:00:00Z"));
@@ -41,6 +43,9 @@ public final class ProjectionTest {
         event.occurredUtc = occurredUtc;
         event.deviceId = "TEST-01";
         event.eventId = "evt-" + occurredUtc;
+        event.labelFormat = "Structured carrier label";
+        event.consigneeName = "Jamie Lee";
+        event.consigneeAddress = "100 Main St";
         return event;
     }
 

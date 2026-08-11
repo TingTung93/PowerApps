@@ -31,6 +31,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -303,6 +304,18 @@ public final class CommercialTrackingApp extends JFrame {
         event.packageCount = value(parsed.getMetadata(), "packageCount");
         event.addressee = value(parsed.getMetadata(), "addressee");
         event.address = value(parsed.getMetadata(), "shipToAddress1");
+        event.labelFormat = value(parsed.getMetadata(), "labelType");
+        event.consigneeName = firstValue(parsed.getMetadata(), "shipToContact", "consigneeName", "addressee");
+        event.consigneeCompany = value(parsed.getMetadata(), "shipToCompany");
+        event.consigneeAddress = joinedValues(parsed.getMetadata(), "shipToAddress1", "shipToAddress2",
+                "shipToSuburb", "shipToLocality", "shipToRegion");
+        event.consigneePostalCode = firstValue(parsed.getMetadata(), "shipToPostalCode", "shipToCountryAndPostalCode");
+        event.consignorName = value(parsed.getMetadata(), "returnToContact");
+        event.consignorCompany = value(parsed.getMetadata(), "returnToCompany");
+        event.consignorAddress = joinedValues(parsed.getMetadata(), "returnToAddress1", "returnToAddress2",
+                "returnToSuburb", "returnToLocality", "returnToRegion");
+        event.consignorPostalCode = value(parsed.getMetadata(), "returnToPostalCode");
+        event.routingCode = value(parsed.getMetadata(), "routingCode");
 
         if ("Outbound".equals(mode.getSelectedItem())) {
             if (current == null || !"READY_FOR_PICKUP".equals(current.status)) {
@@ -331,6 +344,15 @@ public final class CommercialTrackingApp extends JFrame {
         sync.setText("Refreshing...");
         io.submit(() -> {
             EventStore.LoadResult loaded = store.loadAll();
+            if (loaded.errors.isEmpty()) {
+                Projection registerProjection = new Projection();
+                registerProjection.replay(loaded.events);
+                try {
+                    new PackageRegisterWriter().write(store.getSharedRoot(), registerProjection.all(), ZoneId.systemDefault());
+                } catch (IOException ex) {
+                    loaded.warnings.add("Package register was not updated: " + ex.getMessage());
+                }
+            }
             SwingUtilities.invokeLater(() -> {
                 allEvents.clear();
                 allEvents.addAll(loaded.events);
@@ -486,6 +508,20 @@ public final class CommercialTrackingApp extends JFrame {
     private static String value(Map<String, String> map, String key) {
         String value = map.get(key);
         return value == null ? "" : value;
+    }
+    private static String firstValue(Map<String, String> map, String... keys) {
+        for (String key : keys) if (value(map, key).trim().length() > 0) return value(map, key).trim();
+        return "";
+    }
+    private static String joinedValues(Map<String, String> map, String... keys) {
+        StringBuilder out = new StringBuilder();
+        for (String key : keys) {
+            String item = value(map, key).trim();
+            if (item.length() == 0) continue;
+            if (out.length() > 0) out.append(", ");
+            out.append(item);
+        }
+        return out.toString();
     }
     private static String join(List<String> values) {
         StringBuilder out = new StringBuilder();
