@@ -1,6 +1,6 @@
 # Release Notes
 
-## Integrated next-improvements candidate
+## 0.8.0-beta.1
 
 - Automatically registers exact server-verified GUDID matches in Batch Scanner and preserves rich
   provenance, operator edits, verification time, approving Windows account, and quality follow-up.
