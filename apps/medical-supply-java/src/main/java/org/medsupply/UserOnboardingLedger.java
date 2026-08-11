@@ -20,8 +20,13 @@ public final class UserOnboardingLedger {
         public final String windowsAccount;
         public final String displayName;
         public final boolean walkthroughComplete;
+        public final String walkthroughStatus;
         State(String account, String name, boolean complete) {
+            this(account, name, complete, complete ? "COMPLETED" : "NOT_STARTED");
+        }
+        State(String account, String name, boolean complete, String status) {
             windowsAccount = account; displayName = name; walkthroughComplete = complete;
+            walkthroughStatus = status;
         }
     }
 
@@ -35,8 +40,11 @@ public final class UserOnboardingLedger {
 
     public synchronized State state(String account) {
         Map<String, Object> latest = latestByAccount().get(account.toLowerCase());
-        return latest == null ? new State(account, "", false) : new State(account,
-                Json.str(latest, "displayName"), "true".equals(Json.str(latest, "walkthroughComplete")));
+        if (latest == null) return new State(account, "", false);
+        boolean complete = "true".equals(Json.str(latest, "walkthroughComplete"));
+        String status = Json.str(latest, "walkthroughStatus");
+        if (status.length() == 0) status = complete ? "COMPLETED" : "NOT_STARTED";
+        return new State(account, Json.str(latest, "displayName"), complete, status);
     }
 
     public synchronized List<Object> users() {
@@ -46,6 +54,10 @@ public final class UserOnboardingLedger {
     }
 
     public synchronized State append(String account, String displayName, boolean complete) throws IOException {
+        return append(account, displayName, complete, complete ? "COMPLETED" : "NOT_STARTED");
+    }
+
+    public synchronized State append(String account, String displayName, boolean complete, String status) throws IOException {
         long timestamp = Math.max(System.currentTimeMillis(), lastTimestamp + 1);
         lastTimestamp = timestamp;
         Map<String, Object> value = new LinkedHashMap<String, Object>();
@@ -54,6 +66,7 @@ public final class UserOnboardingLedger {
         value.put("windowsAccount", account);
         value.put("displayName", displayName);
         value.put("walkthroughComplete", Boolean.valueOf(complete));
+        value.put("walkthroughStatus", status);
         value.put("updatedUtc", Instant.ofEpochMilli(timestamp).toString());
         String filename = hash(account) + "-" + timestamp + "-" + UUID.randomUUID() + ".json";
         Path target = records.resolve(filename);
@@ -61,7 +74,7 @@ public final class UserOnboardingLedger {
         Files.write(partial, Json.write(value).getBytes(StandardCharsets.UTF_8));
         try { Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE); }
         catch (AtomicMoveNotSupportedException ex) { Files.move(partial, target); }
-        return new State(account, displayName, complete);
+        return new State(account, displayName, complete, status);
     }
 
     private Map<String, Map<String, Object>> latestByAccount() {

@@ -28,6 +28,8 @@ public final class BrowserServerTest {
             check(Boolean.TRUE.equals(onboarding.get("identityRegistered")), "identity registered");
             check(Boolean.FALSE.equals(onboarding.get("walkthroughComplete")), "walkthrough initially incomplete");
             post(origin, "/api/onboarding/complete", server.token(), "{\"skipped\":\"true\"}");
+            Map<String, Object> skipped = get(origin, "/api/state", server.token());
+            check("SKIPPED".equals(Json.str(skipped, "walkthroughStatus")), "walkthrough skip is audited");
             check(configure.containsKey("message"), "configure ok");
             check(selected.toAbsolutePath().normalize().toString().equals(
                     Json.str(configure, "sharedRoot")), "selected path returned");

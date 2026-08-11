@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  Alert, AppBar, Box, Button, Card, CardContent, Chip, CssBaseline, Dialog, DialogActions,
+  Alert, AppBar, Box, Button, Card, CardContent, Checkbox, Chip, CssBaseline, Dialog, DialogActions,
   DialogContent, DialogTitle, Divider, Drawer,
   IconButton,
   FormControl, FormControlLabel, InputLabel, List, ListItemButton, ListItemIcon, ListItemText,
-  MenuItem, Select, Snackbar, Stack,
+  InputAdornment, LinearProgress, MenuItem, Select, Snackbar, Stack, Tooltip,
   Switch, Table, TableBody, TableCell, TableHead, TablePagination, TableRow,
   TextField, ThemeProvider, Toolbar, Typography, useMediaQuery
 } from '@mui/material'
@@ -18,6 +18,9 @@ import TroubleshootRounded from '@mui/icons-material/TroubleshootRounded'
 import AssessmentRounded from '@mui/icons-material/AssessmentRounded'
 import FactCheckRounded from '@mui/icons-material/FactCheckRounded'
 import SettingsRounded from '@mui/icons-material/SettingsRounded'
+import HelpOutlineRounded from '@mui/icons-material/HelpOutlineRounded'
+import AccountCircleRounded from '@mui/icons-material/AccountCircleRounded'
+import SearchRounded from '@mui/icons-material/SearchRounded'
 import FolderRounded from '@mui/icons-material/FolderRounded'
 import DownloadRounded from '@mui/icons-material/DownloadRounded'
 import PlaylistAddCheckRounded from '@mui/icons-material/PlaylistAddCheckRounded'
@@ -32,6 +35,11 @@ import { api } from './api'
 import { theme } from './theme'
 
 const DRAWER = 240
+const WALKTHROUGH_SLIDES = [
+  ['Receive and issue safely', 'Use Receive Stock for GS1 labels and Pick / Issue for exact-lot removals. Keep the scan field focused and verify the persistent result banner before moving supplies.'],
+  ['Count and manage inventory', 'Inventory Count reconciles physical stock. Inventory, Archive, and Management provide lot history, expiry status, PAR levels, and reorder guidance.'],
+  ['Protect the audit trail', 'Your detected Windows account and registered operator name identify every action. Never share a Windows login, and resolve Diagnostics warnings before relying on totals or reports.']
+]
 
 class AppErrorBoundary extends React.Component {
   constructor(props) { super(props); this.state = { error: null } }
@@ -43,19 +51,22 @@ class AppErrorBoundary extends React.Component {
     </Alert><Button sx={{ mt: 2 }} variant="contained" onClick={() => window.location.reload()}>Reload application</Button></Box>
   }
 }
-const NAV = [
-  ['dashboard', 'Dashboard', <DashboardRounded />],
-  ['scan', 'Receive stock', <QrCodeScannerRounded />],
-  ['issue', 'Pick / issue', <OutputRounded />],
-  ['batch', 'Batch scanner', <PlaylistAddCheckRounded />],
-  ['inventory', 'Inventory', <Inventory2Rounded />],
-  ['archive', 'Archive', <RestoreRounded />],
-  ['count', 'Inventory count', <FactCheckRounded />],
-  ['management', 'Management', <AssessmentRounded />],
-  ['registration', 'Registration', <AppRegistrationRounded />],
-  ['labels', 'Paper count ledger', <QrCode2Rounded />],
-  ['settings', 'Settings', <SettingsRounded />],
-  ['diagnostics', 'Diagnostics', <TroubleshootRounded />]
+const NAV_GROUPS = [
+  ['Daily work', [
+    ['dashboard', 'Home', <DashboardRounded />], ['scan', 'Receive stock', <QrCodeScannerRounded />],
+    ['issue', 'Pick / issue', <OutputRounded />], ['batch', 'Batch scanner', <PlaylistAddCheckRounded />]
+  ]],
+  ['Inventory', [
+    ['inventory', 'Find inventory', <Inventory2Rounded />], ['count', 'Inventory count', <FactCheckRounded />],
+    ['archive', 'Archive', <RestoreRounded />], ['labels', 'Paper count ledger', <QrCode2Rounded />]
+  ]],
+  ['Management', [
+    ['management', 'Reports & planning', <AssessmentRounded />], ['registration', 'Product registration', <AppRegistrationRounded />]
+  ]],
+  ['Setup & support', [
+    ['help', 'Help & walkthrough', <HelpOutlineRounded />], ['settings', 'Settings', <SettingsRounded />],
+    ['diagnostics', 'Diagnostics', <TroubleshootRounded />]
+  ]]
 ]
 
 function expiryColor(iso) {
@@ -77,6 +88,7 @@ function App() {
     if (message) setNotices(current => [...current, { id: Date.now() + Math.random(), message, severity }])
   }, [])
   const [busy, setBusy] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
   const busyRef = useRef(false)
 
   const navigate = useCallback(next => {
@@ -110,11 +122,7 @@ function App() {
 
   if (state?.configured && (!state.identityRegistered || !state.walkthroughComplete))
     return <ThemeProvider theme={theme}><CssBaseline /><FirstRunOnboarding app="Medical Supply" state={state} refresh={refresh}
-      slides={[
-        ['Receive and issue safely', 'Use Receive Stock for GS1 labels and Pick / Issue for exact-lot removals. Keep the scan field focused and verify the persistent result banner.'],
-        ['Count and manage inventory', 'Inventory Count reconciles physical stock. Inventory, Archive, and Management provide lot history, expiry status, PAR levels, and reorder guidance.'],
-        ['Protect the audit trail', 'The detected Windows account and your readable name identify this workstation operator. Resolve Diagnostics warnings before relying on totals or reports.']
-      ]} /></ThemeProvider>
+      slides={WALKTHROUGH_SLIDES} /></ThemeProvider>
 
   return (
     <ThemeProvider theme={theme}>
@@ -136,7 +144,13 @@ function App() {
               Inventory operations and supply readiness
             </Typography>
           </Box>
-          {state?.configured && <Chip label="Shared store connected" color="success" size="small" />}
+          {state?.configured && <Tooltip title="Search all inventory"><IconButton color="inherit"
+            aria-label="Search inventory" onClick={() => setSearchOpen(true)}><SearchRounded /></IconButton></Tooltip>}
+          {state?.configured && <Stack direction="row" spacing={1} alignItems="center">
+            <Chip icon={<AccountCircleRounded />} label={state.actorDisplayName || state.actor} size="small"
+              title={`Windows account: ${state.actor}`} sx={{ bgcolor: 'rgba(255,255,255,.16)', color: 'inherit' }} />
+            {!compact && <Chip label="Shared store connected" color="success" size="small" />}
+          </Stack>}
         </Toolbar>
       </AppBar>
       <Drawer className="app-chrome" variant={compact ? 'temporary' : 'permanent'} open={!compact || drawerOpen}
@@ -144,15 +158,16 @@ function App() {
         width: DRAWER, borderRightColor: 'divider', backgroundImage: 'none'
       } }}>
         <Toolbar />
-        <Typography variant="overline" color="text.secondary" sx={{ px: 2.5, pt: 2 }}>Workspaces</Typography>
-        <List sx={{ px: 1 }}>
-          {NAV.map(([key, label, icon]) => (
+        <List sx={{ px: 1, pt: 1 }}>
+          {NAV_GROUPS.map(([group, items]) => <React.Fragment key={group}>
+          <Typography variant="overline" color="text.secondary" sx={{ px: 1.5, pt: 1.5, display: 'block' }}>{group}</Typography>
+          {items.map(([key, label, icon]) => (
             <ListItemButton key={key} selected={view === key} onClick={() => { navigate(key); if (compact) setDrawerOpen(false) }}
               sx={{ borderRadius: 1.5, mb: .5 }}>
               <ListItemIcon>{icon}</ListItemIcon>
               <ListItemText primary={label} />
             </ListItemButton>
-          ))}
+          ))}</React.Fragment>)}
         </List>
         <Box sx={{ mt: 'auto', p: 2 }}>
           <Divider sx={{ mb: 2 }} />
@@ -184,7 +199,8 @@ function App() {
               registration: <Registration state={state} run={run} />,
               labels: <Labels state={state} />,
               settings: <Settings state={state} run={run} />,
-              diagnostics: <Diagnostics state={state} run={run} />
+              diagnostics: <Diagnostics state={state} run={run} />,
+              help: <HelpCenter state={state} setView={navigate} />
             }[view]}
         </Box>
       </Box>
@@ -197,6 +213,7 @@ function App() {
         bgcolor: 'rgba(255,255,255,.15)', cursor: 'wait', zIndex: 1400 }} />
         <Box className="app-chrome" role="status" aria-live="polite" sx={{ position: 'fixed', right: 20, bottom: 20,
           bgcolor: 'background.paper', boxShadow: 3, borderRadius: 2, px: 2, py: 1, zIndex: 1500 }}>Working…</Box></>}
+      <GlobalInventorySearch open={searchOpen} onClose={() => setSearchOpen(false)} state={state} navigate={navigate} />
     </ThemeProvider>
   )
 }
@@ -207,6 +224,7 @@ function FirstRunOnboarding({ app, state, refresh, slides }) {
   const [step, setStep] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [accountConfirmed, setAccountConfirmed] = useState(false)
   const register = async () => {
     setBusy(true); setError('')
     try { await api.registerIdentity({ displayName: name }); setRegistered(true) }
@@ -221,14 +239,24 @@ function FirstRunOnboarding({ app, state, refresh, slides }) {
     <Card sx={{ width: '100%', maxWidth: 680 }}><CardContent sx={{ p: { xs: 3, sm: 5 } }}>
       <Typography variant="overline" color="primary">First-time setup</Typography><Typography variant="h4" gutterBottom>Welcome to {app}</Typography>
       {!registered ? <Stack spacing={2}>
-        <Alert severity="info">Windows account <b>{state.actor}</b> was detected. Enter the plain-language name coworkers should see. This required association is stored only in this Windows user’s local application configuration.</Alert>
+        <Alert severity="info">Windows account <b>{state.actor}</b> was detected from this signed-in Windows session. Enter the name coworkers should see in audit records. The association is stored in the shared user ledger and is unique to this Windows account.</Alert>
+        <Box sx={{ p: 2, bgcolor: 'action.hover', borderRadius: 1 }}>
+          <Typography variant="caption" color="text.secondary">Shared data location</Typography>
+          <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{state.sharedRoot}</Typography>
+        </Box>
         <TextField autoFocus required label="Your name" value={name} inputProps={{ maxLength: 120 }} onChange={e => setName(e.target.value)}
           helperText="Example: Jordan Smith. The Windows account remains the durable audit identity." />
+        <FormControlLabel control={<Checkbox checked={accountConfirmed} onChange={e => setAccountConfirmed(e.target.checked)} />}
+          label="I confirm this is my Windows account and I will not share this login." />
         {error && <Alert severity="error">{error}</Alert>}
-        <Button size="large" variant="contained" disabled={busy || name.trim().length < 2} onClick={register}>Save name and continue</Button>
+        <Button size="large" variant="contained" disabled={busy || name.trim().length < 2 || !accountConfirmed} onClick={register}>Save name and continue</Button>
       </Stack> : <Stack spacing={3}>
-        <Box><Chip label={`Step ${step + 1} of ${slides.length}`} size="small" color="primary" /><Typography variant="h5" sx={{ mt: 2 }}>{slides[step][0]}</Typography>
+        <Box><LinearProgress variant="determinate" value={((step + 1) / slides.length) * 100} sx={{ mb: 2 }} />
+          <Chip label={`Step ${step + 1} of ${slides.length}`} size="small" color="primary" /><Typography variant="h5" sx={{ mt: 2 }}>{slides[step][0]}</Typography>
           <Typography color="text.secondary" sx={{ mt: 1, fontSize: '1.05rem' }}>{slides[step][1]}</Typography></Box>
+        {step === slides.length - 1 && <Alert severity="success">
+          Ready to start as <b>{name}</b> ({state.actor}) using <span style={{ overflowWrap: 'anywhere' }}>{state.sharedRoot}</span>.
+        </Alert>}
         {error && <Alert severity="error">{error}</Alert>}
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="space-between">
           <Button disabled={busy} onClick={finish}>Skip walkthrough</Button><Stack direction="row" spacing={1}>
@@ -240,6 +268,91 @@ function FirstRunOnboarding({ app, state, refresh, slides }) {
       </Stack>}
     </CardContent></Card>
   </Box>
+}
+
+function WalkthroughDialog({ open, onClose }) {
+  const [step, setStep] = useState(0)
+  useEffect(() => { if (open) setStep(0) }, [open])
+  return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="walkthrough-title">
+    <DialogTitle id="walkthrough-title">Medical Supply walkthrough</DialogTitle>
+    <DialogContent>
+      <LinearProgress variant="determinate" value={((step + 1) / WALKTHROUGH_SLIDES.length) * 100} sx={{ mb: 2 }} />
+      <Chip label={`Step ${step + 1} of ${WALKTHROUGH_SLIDES.length}`} size="small" color="primary" />
+      <Typography variant="h5" sx={{ mt: 2 }}>{WALKTHROUGH_SLIDES[step][0]}</Typography>
+      <Typography color="text.secondary" sx={{ mt: 1 }}>{WALKTHROUGH_SLIDES[step][1]}</Typography>
+    </DialogContent>
+    <DialogActions>
+      <Button onClick={onClose}>Close</Button>
+      {step > 0 && <Button onClick={() => setStep(step - 1)}>Back</Button>}
+      {step < WALKTHROUGH_SLIDES.length - 1
+        ? <Button variant="contained" onClick={() => setStep(step + 1)}>Next</Button>
+        : <Button variant="contained" onClick={onClose}>Done</Button>}
+    </DialogActions>
+  </Dialog>
+}
+
+function GlobalInventorySearch({ open, onClose, state, navigate }) {
+  const [query, setQuery] = useState('')
+  useEffect(() => { if (open) setQuery('') }, [open])
+  const normalized = query.trim().toLowerCase()
+  const results = normalized.length < 2 ? [] : (state?.stock || []).filter(row =>
+    `${row.name} ${row.gtin} ${row.lot} ${row.manufacturer} ${row.category}`.toLowerCase().includes(normalized)).slice(0, 12)
+  const go = (target, row) => {
+    if (row) sessionStorage.setItem('medsupply.inventorySearch', row.gtin || row.name || '')
+    if (target === 'issue' && row) sessionStorage.setItem('medsupply.issueItemKey', row.itemKey)
+    onClose(); navigate(target)
+  }
+  return <Dialog open={open} onClose={onClose} fullWidth maxWidth="md" aria-labelledby="global-search-title">
+    <DialogTitle id="global-search-title">Find inventory</DialogTitle><DialogContent dividers>
+      <TextField autoFocus fullWidth label="Product, GTIN, lot, manufacturer, or category" value={query}
+        onChange={e => setQuery(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded /></InputAdornment> }} />
+      {normalized.length < 2 ? <EmptyState>Enter at least two characters to search all inventory.</EmptyState>
+        : !results.length ? <EmptyState>No inventory matches “{query}”. Check the identifier or register a new product.</EmptyState>
+        : <List>{results.map(row => <ListItemButton key={row.itemKey} divider>
+          <ListItemText primary={row.name || 'Unregistered product'}
+            secondary={`GTIN ${row.gtin} · Lot ${row.lot || '—'} · ${row.quantity} on hand${row.active ? '' : ' · archived'}`} />
+          <Stack direction="row" spacing={1}>
+            <Button size="small" onClick={() => go('inventory', row)}>View</Button>
+            {row.active && row.quantity > 0 && <Button size="small" variant="outlined" onClick={() => go('issue', row)}>Issue</Button>}
+          </Stack>
+        </ListItemButton>)}</List>}
+    </DialogContent><DialogActions><Button onClick={onClose}>Close</Button>
+      <Button onClick={() => go('registration')}>Register new product</Button></DialogActions>
+  </Dialog>
+}
+
+function HelpCenter({ state, setView }) {
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false)
+  const topics = [
+    ['Receive stock', 'Scan a GS1 label, confirm product, lot, expiry, quantity, and location, then wait for the accepted result.', 'scan'],
+    ['Pick / issue', 'Select the exact lot and quantity. Stop on expired, recalled, quarantined, or insufficient-stock warnings.', 'issue'],
+    ['Count inventory', 'Use Inventory Count for physical reconciliation. Record discrepancies through the app; never edit ledger files.', 'count'],
+    ['Troubleshoot', 'If totals or reports look wrong, stop affected work and review pending or unreadable records in Diagnostics.', 'diagnostics']
+  ]
+  return <Stack spacing={3}>
+    <Box>
+      <Typography variant="h4" gutterBottom>Help & walkthrough</Typography>
+      <Typography color="text.secondary">Quick guidance is available here without leaving the application.</Typography>
+    </Box>
+    <Alert severity="info" icon={<AccountCircleRounded />}>
+      Signed in as <b>{state.actorDisplayName}</b> ({state.actor}). Actions are attributed to this Windows account.
+      If this is not you, close the app and sign in to Windows with your own account.
+    </Alert>
+    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+      <Button variant="contained" startIcon={<HelpOutlineRounded />} onClick={() => setWalkthroughOpen(true)}>Replay walkthrough</Button>
+      <Button variant="outlined" onClick={() => window.open('END-USER-GUIDE.html', '_blank', 'noopener')}>Open full user guide</Button>
+      <Button variant="outlined" onClick={() => window.open('QUICK-REFERENCE.html', '_blank', 'noopener')}>Print quick reference</Button>
+    </Stack>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
+      {topics.map(([title, text, target]) => <Card key={title} variant="outlined"><CardContent>
+        <Typography variant="h6" gutterBottom>{title}</Typography>
+        <Typography color="text.secondary" sx={{ mb: 2 }}>{text}</Typography>
+        <Button onClick={() => setView(target)}>Go to {title}</Button>
+      </CardContent></Card>)}
+    </Box>
+    <Alert severity="warning"><b>A scanner beep is not proof of a transaction.</b> Always confirm the application result before moving or issuing stock. Local policy, product labeling, and clinical judgment remain controlling.</Alert>
+    <WalkthroughDialog open={walkthroughOpen} onClose={() => setWalkthroughOpen(false)} />
+  </Stack>
 }
 
 function useUnsavedGuard(dirty) {
@@ -282,21 +395,43 @@ function FolderPrompt({ run }) {
   )
 }
 
+const CONTEXT_HELP = {
+  'Operations dashboard': ['Start with a daily-work button. Review Attention before ending the shift.', 'Counts and warnings refresh from the shared event ledger every 15 seconds.'],
+  'Receive stock': ['Scan one label at a time and verify product, lot, expiry, and quantity.', 'Wait for the green RECEIVED result; the scanner beep alone does not mean inventory changed.'],
+  'Pick / issue': ['Scan the exact lot being removed and verify expiry and available quantity.', 'A red NOT ISSUED result means nothing was removed. Keep the item in place and resolve the message.'],
+  'Batch scanner': ['Release scanner memory into the capture box, review every line, then post once.', 'Registration and error lines remain in the queue so successful lines do not need rescanning.'],
+  'Inventory': ['Search by product, GTIN, or lot. Select a row to inspect its complete lot history.', 'Archive preserves history; it does not delete the original stock events.'],
+  'Inventory count': ['Enter the physical quantity—not the difference—in bulk count fields.', 'Review every highlighted variance before posting adjustments.'],
+  'Product registration': ['Copy identity details from the physical label and verify GUDID suggestions.', 'GTINs retain leading zeroes and should never be entered as numbers.'],
+  'Diagnostics': ['Use this screen when totals, exports, or synchronization appear wrong.', 'Stop affected stock work if the audit trail is incomplete or events remain pending.']
+}
+
 function PageHeader({ title, description, actions }) {
+  const [helpOpen, setHelpOpen] = useState(false)
+  const help = CONTEXT_HELP[title] || ['Use the controls on this screen according to your local SOP.', 'Open Help & walkthrough for the complete workflow guide.']
   return (
+    <>
     <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between"
       alignItems={{ sm: 'center' }} spacing={2} sx={{ mb: 3 }}>
       <Box>
         <Typography variant="h5">{title}</Typography>
         <Typography variant="body2" color="text.secondary">{description}</Typography>
       </Box>
-      {actions && <Stack direction="row" spacing={1}>{actions}</Stack>}
+      <Stack direction="row" spacing={1}>{actions}<Button size="small" startIcon={<HelpOutlineRounded />}
+        onClick={() => setHelpOpen(true)}>Help</Button></Stack>
     </Stack>
+    <Dialog open={helpOpen} onClose={() => setHelpOpen(false)} fullWidth maxWidth="sm">
+      <DialogTitle>{title} help</DialogTitle><DialogContent dividers><Stack spacing={2}>
+        {help.map(item => <Alert key={item} severity="info">{item}</Alert>)}
+        <Typography variant="body2" color="text.secondary">Local procedures, product labeling, and clinical judgment remain controlling.</Typography>
+      </Stack></DialogContent><DialogActions><Button onClick={() => setHelpOpen(false)}>Close</Button></DialogActions>
+    </Dialog></>
   )
 }
 
 function EmptyState({ children }) {
-  return <Box sx={{ py: 5, textAlign: 'center', color: 'text.secondary' }}>{children}</Box>
+  return <Box role="status" sx={{ py: 5, px: 2, textAlign: 'center', color: 'text.secondary' }}>
+    <Inventory2Rounded sx={{ fontSize: 38, opacity: .35, mb: 1 }} /><Typography>{children}</Typography></Box>
 }
 
 function Dashboard({ state, run, setView }) {
@@ -316,6 +451,25 @@ function Dashboard({ state, run, setView }) {
         description="A live view of inventory health, readiness, and action items."
         actions={<Button startIcon={<DownloadRounded />} variant="outlined"
           onClick={() => run(() => api.report(), 'Management report exported')}>Export report</Button>} />
+      <Card variant="outlined"><CardContent>
+        <Typography variant="h6" gutterBottom>What do you need to do?</Typography>
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 1.5 }}>
+          <Button size="large" variant="contained" startIcon={<QrCodeScannerRounded />} onClick={() => setView('scan')}>Receive</Button>
+          <Button size="large" variant="contained" startIcon={<OutputRounded />} onClick={() => setView('issue')}>Pick / issue</Button>
+          <Button size="large" variant="outlined" startIcon={<FactCheckRounded />} onClick={() => setView('count')}>Count</Button>
+          <Button size="large" variant="outlined" startIcon={<SearchRounded />} onClick={() => setView('inventory')}>Find an item</Button>
+        </Box>
+      </CardContent></Card>
+      <Card variant="outlined"><CardContent>
+        <Typography variant="h6" gutterBottom>Attention</Typography>
+        <Stack spacing={1}>
+          {!state.trailComplete && <Alert severity="error">Audit trail incomplete. Stop affected work and open Diagnostics.</Alert>}
+          {(state.pendingCount || 0) > 0 && <Alert severity="warning">{state.pendingCount} event(s) are waiting to synchronize.</Alert>}
+          {!state.inventoryLedgerReady && <Alert severity="warning">Dataverse inventory export needs attention. Open Diagnostics.</Alert>}
+          {state.trailComplete && !(state.pendingCount || 0) && state.inventoryLedgerReady &&
+            <Alert severity="success">No synchronization or audit issues require action.</Alert>}
+        </Stack>
+      </CardContent></Card>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
         {tiles.map(([label, value, color]) => (
           <Card key={label} sx={{ minWidth: 175, flex: '1 1 175px' }}><CardContent>
@@ -406,7 +560,7 @@ function Scan({ state, refresh, setToast }) {
     const name = details.name || result.catalog?.name || result.gtin
     const entry = { id: Date.now(), name, qty: Number(qty), lot: result.lot || '—', time: new Date().toLocaleTimeString() }
     setRecent(rows => [entry, ...rows].slice(0, 8))
-    setStatus({ severity: 'success', text: `RECEIVED ${qty} — ${name}` }); tone(true)
+    setStatus({ severity: 'success', text: `RECEIVED ${qty} — ${name} · Lot ${result.lot || 'not recorded'} · Expires ${result.expirationIso || 'not recorded'}` }); tone(true)
     await refresh(); reset()
   }
   const inspect = async barcode => {
@@ -482,6 +636,15 @@ function Issue({ state, refresh, setToast }) {
   const [scan, setScan] = useState(''); const [line, setLine] = useState(null); const [qty, setQty] = useState('1')
   const [status, setStatus] = useState({ severity: 'info', text: 'Ready to scan stock label or paper-ledger QR' })
   const ref = useRef(null); const active = (state.stock || []).filter(row => row.active && row.quantity > 0)
+  useEffect(() => {
+    const key = sessionStorage.getItem('medsupply.issueItemKey')
+    if (!key) return
+    sessionStorage.removeItem('medsupply.issueItemKey')
+    const match = active.find(row => row.itemKey === key)
+    if (match) {
+      setLine(match); setStatus({ severity: 'warning', text: `Confirm issue — ${match.name || match.gtin} (${match.quantity} on hand)` })
+    }
+  }, [])
   const focus = () => window.setTimeout(() => ref.current?.focus(), 0)
   const resolve = async () => {
     const raw = scan.trim(); if (!raw) return
@@ -495,7 +658,7 @@ function Issue({ state, refresh, setToast }) {
   const issue = async () => {
     try {
       await api.pick({ gtin: line.gtin, lot: line.lot || '', expirationIso: line.expirationIso || '', quantity: qty })
-      setStatus({ severity: 'success', text: `ISSUED ${qty} — ${line.name || line.gtin}` }); setLine(null); setScan(''); setQty('1'); focus()
+      setStatus({ severity: 'success', text: `ISSUED ${qty} — ${line.name || line.gtin} · Lot ${line.lot || 'not recorded'} · ${line.quantity - Number(qty)} remaining` }); setLine(null); setScan(''); setQty('1'); focus()
       await refresh()
     } catch (e) { setStatus({ severity: 'error', text: `NOT ISSUED — ${e.message}` }); setToast(e.message, 'error') }
   }
@@ -698,7 +861,11 @@ function BatchScanner({ refresh, setToast, setView }) {
 }
 
 function Inventory({ state, run }) {
-  const [filter, setFilter] = useState('')
+  const [filter, setFilter] = useState(() => {
+    const saved = sessionStorage.getItem('medsupply.inventorySearch') || ''
+    sessionStorage.removeItem('medsupply.inventorySearch')
+    return saved
+  })
   const [manufacturer, setManufacturer] = useState('')
   const [category, setCategory] = useState('')
   const [action, setAction] = useState(null)
@@ -1274,6 +1441,11 @@ function Diagnostics({ state, run }) {
       <Typography variant="h6" gutterBottom>Diagnostics</Typography>
       <Typography variant="body2">Shared root: {state.sharedRoot || '(not set)'}</Typography>
       <Typography variant="body2">Events: {state.eventCount} · Pending: {state.pendingCount}</Typography>
+      <Alert severity={state.inventoryLedgerReady ? 'success' : 'warning'} sx={{ my: 2 }}>
+        <b>Dataverse inventory export:</b> {state.inventoryLedgerReady ? 'Ready' : 'Needs attention'}<br />
+        <span style={{ overflowWrap: 'anywhere' }}>{state.inventoryLedgerPath || 'Configure the shared folder first.'}</span>
+        {state.inventoryLedgerWarning && <><br />{state.inventoryLedgerWarning}</>}
+      </Alert>
       <Typography variant="body2">GUDID enabled: {String(state.gudidEnabled)}</Typography>
       <Typography variant="body2" color="error" sx={{ whiteSpace: 'pre-wrap' }}>
         {(state.errors || []).join('\n')}

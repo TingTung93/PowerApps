@@ -83,6 +83,8 @@ function New-AppRelease {
     Copy-Item -LiteralPath (Join-Path $dist 'RELEASE_NOTES.md') -Destination $workstation
     Copy-Item -LiteralPath (Join-Path $dist 'END-USER-GUIDE.html') -Destination $workstation
     Copy-Item -LiteralPath (Join-Path $dist 'SOP-TEMPLATE.html') -Destination $workstation
+    $quickReference = Join-Path $dist 'QUICK-REFERENCE.html'
+    if (Test-Path -LiteralPath $quickReference) { Copy-Item -LiteralPath $quickReference -Destination $workstation }
     Write-Utf8File (Join-Path $workstation 'START-HERE.txt') @(
         "$Name $Version"
         "Release channel: $Channel"
@@ -104,6 +106,10 @@ function New-AppRelease {
     Write-Utf8File "$workstationZip.sha256" @("$hash  $([IO.Path]::GetFileName($workstationZip))")
     Copy-Item -LiteralPath $workstationZip, "$workstationZip.sha256" -Destination (Join-Path $deployment 'workstation-package')
     Copy-Item -LiteralPath (Join-Path $dist 'README.md'), (Join-Path $dist 'RELEASE_NOTES.md'), (Join-Path $dist 'END-USER-GUIDE.html'), (Join-Path $dist 'SOP-TEMPLATE.html') -Destination (Join-Path $deployment 'documentation')
+    foreach ($optionalDoc in @('QUICK-REFERENCE.html', 'DATAVERSE-INVENTORY-SYNC.md')) {
+        $source = Join-Path $dist $optionalDoc
+        if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination (Join-Path $deployment 'documentation') }
+    }
     foreach ($optional in @('TESTING.md', 'qualification')) {
         $source = Join-Path $dist $optional
         if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination (Join-Path $deployment 'documentation') -Recurse }

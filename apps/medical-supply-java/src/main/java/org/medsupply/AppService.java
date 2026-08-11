@@ -19,6 +19,7 @@ public final class AppService {
     private final List<SupplyEvent> events = new ArrayList<SupplyEvent>();
     private final List<String> errors = new ArrayList<String>();
     private String refreshedUtc = "";
+    private String inventoryLedgerWarning = "";
 
     public AppService(AppConfig config, GudidClient gudid) {
         this.config = config;
@@ -71,6 +72,12 @@ public final class AppService {
             if (line.quantity < 0)
                 errors.add("Negative inventory detected for " + line.itemKey
                         + "; concurrent removals require audit review.");
+        }
+        inventoryLedgerWarning = "";
+        if (errors.isEmpty()) try {
+            new InventoryLedgerWriter().write(store.getSharedRoot(), projection.stock());
+        } catch (IOException ex) {
+            inventoryLedgerWarning = "Current inventory export was not updated: " + ex.getMessage();
         }
         refreshedUtc = Instant.now().toString();
     }
@@ -137,6 +144,7 @@ public final class AppService {
         value.put("actorDisplayName", onboarding.displayName);
         value.put("identityRegistered", Boolean.valueOf(onboarding.displayName.length() > 0));
         value.put("walkthroughComplete", Boolean.valueOf(onboarding.walkthroughComplete));
+        value.put("walkthroughStatus", onboarding.walkthroughStatus);
         value.put("knownUsers", userLedger == null ? new ArrayList<Object>() : userLedger.users());
         value.put("gudidEnabled", Boolean.valueOf(config.gudidEnabled && gudid != null));
         value.put("eventCount", Integer.valueOf(events.size()));
@@ -145,6 +153,11 @@ public final class AppService {
                 && (store == null || store.pendingCount() == 0)));
         value.put("unreadableEventCount", Integer.valueOf(errors.size()));
         value.put("refreshedUtc", refreshedUtc);
+        value.put("inventoryLedgerPath", store == null ? ""
+                : store.getSharedRoot().resolve(InventoryLedgerWriter.RELATIVE_PATH).toString());
+        value.put("inventoryLedgerReady", Boolean.valueOf(store != null && inventoryLedgerWarning.length() == 0
+                && Files.isRegularFile(store.getSharedRoot().resolve(InventoryLedgerWriter.RELATIVE_PATH))));
+        value.put("inventoryLedgerWarning", inventoryLedgerWarning);
         value.put("dashboard", metricsMap(dashboard(now)));
         value.put("stock", stockMaps());
         value.put("catalog", catalogMaps());
@@ -217,13 +230,13 @@ public final class AppService {
         return ok("Windows account registered.");
     }
 
-    public synchronized Map<String, Object> completeWalkthrough() throws IOException {
+    public synchronized Map<String, Object> completeWalkthrough(boolean skipped) throws IOException {
         requireConfigured();
         UserOnboardingLedger.State current = onboarding();
         if (current.displayName.length() == 0)
             throw new BadRequest("Register the signed-in Windows account first.");
-        userLedger.append(config.actor, current.displayName, true);
-        return ok("Onboarding completed.");
+        userLedger.append(config.actor, current.displayName, true, skipped ? "SKIPPED" : "COMPLETED");
+        return ok(skipped ? "Walkthrough skipped. You can replay it from Help." : "Onboarding completed.");
     }
 
     public synchronized Map<String, Object> updateSettings(Map<String, String> values)

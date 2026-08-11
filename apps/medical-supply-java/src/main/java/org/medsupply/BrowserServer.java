@@ -169,7 +169,7 @@ public final class BrowserServer {
         if ("/api/identity/register".equals(path))
             return service.registerIdentity(required(body, "displayName"));
         if ("/api/onboarding/complete".equals(path))
-            return service.completeWalkthrough();
+            return service.completeWalkthrough("true".equalsIgnoreCase(value(body, "skipped", "false")));
         if ("/api/shutdown".equals(path)) {
             new Thread(this::stop, "medsupply-shutdown").start();
             return message("Shutting down.");

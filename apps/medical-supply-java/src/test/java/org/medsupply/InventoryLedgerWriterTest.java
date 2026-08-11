@@ -1,0 +1,43 @@
+package org.medsupply;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+public final class InventoryLedgerWriterTest {
+    public static void main(String[] args) throws Exception {
+        Path root = Files.createTempDirectory("inventory-ledger-");
+        List<StockLine> rows = new ArrayList<StockLine>();
+        StockLine active = row("00380740000010|LOT-1|20270131", 12, true);
+        active.name = "Safety, Syringe"; active.unitPrice = 2.5; active.par = 20;
+        StockLine archived = row("00380740000010|LOT-OLD|20250131", 0, false);
+        rows.add(archived); rows.add(active);
+
+        Path output = new InventoryLedgerWriter().write(root, rows);
+        check(output.equals(root.resolve(InventoryLedgerWriter.RELATIVE_PATH)), "stable path");
+        String csv = new String(Files.readAllBytes(output), StandardCharsets.UTF_8);
+        check(csv.startsWith("inventory_key,source_item_key,gtin,lot,expiration_date"), "stable schema");
+        check(csv.contains("\"Safety, Syringe\",\"Maker\",\"Supplies\",12,true,2.5,20"), "active row");
+        check(csv.contains("\"LOT-OLD\""), "inactive row retained for Dataverse deactivation");
+        check(InventoryLedgerWriter.externalKey(active.itemKey).matches("[0-9a-f]{64}"), "alternate key safe");
+        long modified = Files.getLastModifiedTime(output).toMillis();
+        Thread.sleep(20L);
+        new InventoryLedgerWriter().write(root, rows);
+        check(modified == Files.getLastModifiedTime(output).toMillis(), "unchanged ledger not rewritten");
+        check(Files.list(root.resolve("exports")).count() == 1, "temporary files removed");
+        System.out.println("InventoryLedgerWriterTest: PASS");
+    }
+
+    private static StockLine row(String key, int quantity, boolean active) {
+        String[] parts = key.split("\\|", -1);
+        StockLine row = new StockLine();
+        row.itemKey = key; row.gtin = parts[0]; row.lot = parts[1]; row.expirationIso = "2027-01-31";
+        row.quantity = quantity; row.active = active; row.manufacturer = "Maker"; row.category = "Supplies";
+        row.lastEventUtc = "2026-08-10T20:00:00Z"; row.lastDevice = "WS-01";
+        return row;
+    }
+
+    private static void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
+}

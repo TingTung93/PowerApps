@@ -33,6 +33,8 @@ if (-not $SkipFrontend) {
     } finally {
         Pop-Location
     }
+    Copy-Item -LiteralPath (Join-Path $projectRoot "END-USER-GUIDE.html") -Destination (Join-Path $projectRoot "src\main\resources\web\END-USER-GUIDE.html") -Force
+    Copy-Item -LiteralPath (Join-Path $projectRoot "QUICK-REFERENCE.html") -Destination (Join-Path $projectRoot "src\main\resources\web\QUICK-REFERENCE.html") -Force
 }
 $mainSources = Get-ChildItem -Path (Join-Path $projectRoot "src\main\java") -Recurse -Filter *.java | ForEach-Object { $_.FullName }
 & javac --release 8 -encoding UTF-8 -d $classes $mainSources
@@ -90,7 +92,7 @@ if (-not $jarTool) { throw "Could not locate the JDK 'jar' tool. Set JAVA_HOME t
 & $jarTool cfm $jar $manifest -C $classes .
 if ($LASTEXITCODE -ne 0) { throw "JAR packaging failed." }
 Copy-Item -LiteralPath (Join-Path $projectRoot "run-medical-supply.cmd") -Destination $dist
-foreach ($doc in @("README.md", "TESTING.md", "RELEASE_NOTES.md", "END-USER-GUIDE.html", "SOP-TEMPLATE.html")) {
+foreach ($doc in @("README.md", "TESTING.md", "RELEASE_NOTES.md", "END-USER-GUIDE.html", "QUICK-REFERENCE.html", "SOP-TEMPLATE.html", "DATAVERSE-INVENTORY-SYNC.md")) {
     $p = Join-Path $projectRoot $doc
     if (Test-Path $p) { Copy-Item -LiteralPath $p -Destination $dist }
 }

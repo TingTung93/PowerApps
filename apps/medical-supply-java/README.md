@@ -12,9 +12,22 @@ Java 8 and a browser. Node/npm are development-time tools only.
 ## End-user help
 
 - [End-user guide](END-USER-GUIDE.html) — printable onboarding, receiving, issuing, counting, exception, and support instructions.
+- [Operator quick reference](QUICK-REFERENCE.html) — one-page daily workflow and stop/escalate checklist.
 - [SOP template](SOP-TEMPLATE.html) — an editable browser document for adapting local inventory, clinical, quality, privacy, and downtime procedures.
 
 Operator quick start: use your own Windows login, verify the approved OneDrive folder is locally available, launch `run-medical-supply.cmd`, enter the required readable operator name, and complete or skip the walkthrough. Verify product, lot, expiry, quantity, and the application result before moving or issuing stock.
+
+## Dataverse current-inventory ledger
+
+The application maintains one read-only CSV projection at `exports/current-inventory.csv` under the
+shared Medical Supply root. Point the Power Automate integration at this stable path. It contains all
+known GTIN/lot/expiry rows, including inactive and zero-quantity rows so Dataverse can deactivate
+previous inventory rather than silently retaining stale balances. `inventory_key` is a stable,
+Dataverse-safe SHA-256 alternate key.
+
+The file is rebuilt atomically from immutable events after each successful rescan and is not rewritten
+when its content is unchanged. Treat it as an integration output: never edit it. See
+[Dataverse inventory sync](DATAVERSE-INVENTORY-SYNC.md) for the table and flow contract.
 
 ## Build
 Requires JDK 9+ (to compile `--release 8`), Node/npm (frontend), and PowerShell. No Maven/Gradle.

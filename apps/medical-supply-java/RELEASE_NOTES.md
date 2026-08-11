@@ -1,5 +1,24 @@
 # Release Notes
 
+## 0.4.0-beta.2
+
+- Adds a task-oriented home screen, grouped navigation, and global inventory search with direct
+  inventory and exact-lot issue actions.
+- Adds contextual help to every workflow, a replayable progress-based walkthrough, a printable
+  operator quick reference, and offline-packaged user documentation.
+- Improves first-time setup with explicit Windows-account confirmation, shared-folder review, and a
+  final operator summary; records completed versus skipped walkthrough status independently.
+- Makes receive and issue results persistent and explicit about product, lot, expiry, quantity, and
+  remaining stock, and adds actionable audit/synchronization warnings to Home and Diagnostics.
+- Publishes the atomic, read-only `exports/current-inventory.csv` projection for Power Automate and
+  Dataverse, with stable alternate keys, stale-update timestamps, inactive rows, and documented flow
+  and table contracts.
+
+Beta qualification focus: validate onboarding for two distinct Windows accounts; responsive
+navigation and search at 125–200% zoom; receive/issue result persistence; Help and printable guide
+links; OneDrive delivery of `current-inventory.csv`; and idempotent Dataverse updates from duplicate
+file-modified triggers.
+
 ## 0.4.0-beta.1
 
 - Adds required first-time operator registration bound to the authenticated Windows process token.
