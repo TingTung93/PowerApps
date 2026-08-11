@@ -1,5 +1,19 @@
 # Release Notes
 
+## Integrated next-improvements candidate
+
+- Automatically registers exact server-verified GUDID matches in Batch Scanner and preserves rich
+  provenance, operator edits, verification time, approving Windows account, and quality follow-up.
+- Uses a shared Java UDI assembler for stacked symbols, reverse scan order, serial detail, scanner
+  prefixes, timeout/cancel, and explicit primary-only completion.
+- Adds parsed batch review and filters, Product → Lot → Expiry inventory presentation, dispositions,
+  quarantine/recall blocking, FEFO guidance, immutable corrections, transaction IDs, and end-shift reconciliation.
+- Captures event-time operator name, Windows account, and onboarding record ID on every new event.
+- Publishes separate active, inactive, and bounded-history ledgers plus a checksum manifest and optional
+  external-flow acknowledgment status. No Dataverse authentication is performed by this application.
+- Adds audited shared retention settings (730 days and 50 entries per lot by default), checkpoint
+  metadata, backup/OneDrive health, integration administration, compact-mode preference, and isolated demo mode.
+
 ## 0.4.0-beta.2
 
 - Adds a task-oriented home screen, grouped navigation, and global inventory search with direct

@@ -21,12 +21,16 @@ public final class UserOnboardingLedger {
         public final String displayName;
         public final boolean walkthroughComplete;
         public final String walkthroughStatus;
+        public final String recordId;
         State(String account, String name, boolean complete) {
-            this(account, name, complete, complete ? "COMPLETED" : "NOT_STARTED");
+            this(account, name, complete, complete ? "COMPLETED" : "NOT_STARTED", "");
         }
         State(String account, String name, boolean complete, String status) {
+            this(account, name, complete, status, "");
+        }
+        State(String account, String name, boolean complete, String status, String id) {
             windowsAccount = account; displayName = name; walkthroughComplete = complete;
-            walkthroughStatus = status;
+            walkthroughStatus = status; recordId = id;
         }
     }
 
@@ -44,7 +48,8 @@ public final class UserOnboardingLedger {
         boolean complete = "true".equals(Json.str(latest, "walkthroughComplete"));
         String status = Json.str(latest, "walkthroughStatus");
         if (status.length() == 0) status = complete ? "COMPLETED" : "NOT_STARTED";
-        return new State(account, Json.str(latest, "displayName"), complete, status);
+        return new State(account, Json.str(latest, "displayName"), complete, status,
+                Json.str(latest, "recordId"));
     }
 
     public synchronized List<Object> users() {
@@ -62,7 +67,8 @@ public final class UserOnboardingLedger {
         lastTimestamp = timestamp;
         Map<String, Object> value = new LinkedHashMap<String, Object>();
         value.put("schemaVersion", "1");
-        value.put("recordId", UUID.randomUUID().toString());
+        String recordId = UUID.randomUUID().toString();
+        value.put("recordId", recordId);
         value.put("windowsAccount", account);
         value.put("displayName", displayName);
         value.put("walkthroughComplete", Boolean.valueOf(complete));
@@ -74,7 +80,7 @@ public final class UserOnboardingLedger {
         Files.write(partial, Json.write(value).getBytes(StandardCharsets.UTF_8));
         try { Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE); }
         catch (AtomicMoveNotSupportedException ex) { Files.move(partial, target); }
-        return new State(account, displayName, complete, status);
+        return new State(account, displayName, complete, status, recordId);
     }
 
     private Map<String, Map<String, Object>> latestByAccount() {

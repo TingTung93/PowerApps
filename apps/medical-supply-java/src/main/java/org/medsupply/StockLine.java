@@ -8,6 +8,10 @@ public final class StockLine {
     public String barcode = "";
     public int quantity;
     public boolean active = true;
+    public String disposition = "AVAILABLE";
+    public String dispositionReason = "";
+    public String lastActorWindowsAccount = "";
+    public String lastActorDisplayName = "";
     public String lastEventUtc = "";
     public String lastDevice = "";
 

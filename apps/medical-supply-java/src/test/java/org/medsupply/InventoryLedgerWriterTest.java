@@ -19,14 +19,18 @@ public final class InventoryLedgerWriterTest {
         check(output.equals(root.resolve(InventoryLedgerWriter.RELATIVE_PATH)), "stable path");
         String csv = new String(Files.readAllBytes(output), StandardCharsets.UTF_8);
         check(csv.startsWith("inventory_key,source_item_key,gtin,lot,expiration_date"), "stable schema");
-        check(csv.contains("\"Safety, Syringe\",\"Maker\",\"Supplies\",12,true,2.5,20"), "active row");
-        check(csv.contains("\"LOT-OLD\""), "inactive row retained for Dataverse deactivation");
+        check(csv.contains("\"Safety, Syringe\",\"Maker\",\"Supplies\",12,\"AVAILABLE\""), "active row");
+        check(!csv.contains("\"LOT-OLD\""), "inactive row excluded from active ledger");
+        String inactive = new String(Files.readAllBytes(root.resolve(InventoryLedgerWriter.INACTIVE_RELATIVE_PATH)), StandardCharsets.UTF_8);
+        check(inactive.contains("\"LOT-OLD\""), "inactive row retained separately");
+        check(Files.isRegularFile(root.resolve(InventoryLedgerWriter.HISTORY_RELATIVE_PATH)), "history published");
+        check(Files.isRegularFile(root.resolve(InventoryLedgerWriter.MANIFEST_RELATIVE_PATH)), "manifest published");
         check(InventoryLedgerWriter.externalKey(active.itemKey).matches("[0-9a-f]{64}"), "alternate key safe");
         long modified = Files.getLastModifiedTime(output).toMillis();
         Thread.sleep(20L);
         new InventoryLedgerWriter().write(root, rows);
         check(modified == Files.getLastModifiedTime(output).toMillis(), "unchanged ledger not rewritten");
-        check(Files.list(root.resolve("exports")).count() == 1, "temporary files removed");
+        check(Files.list(root.resolve("exports")).count() == 4, "temporary files removed");
         System.out.println("InventoryLedgerWriterTest: PASS");
     }
 

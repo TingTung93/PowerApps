@@ -19,11 +19,12 @@ Operator quick start: use your own Windows login, verify the approved OneDrive f
 
 ## Dataverse current-inventory ledger
 
-The application maintains one read-only CSV projection at `exports/current-inventory.csv` under the
-shared Medical Supply root. Point the Power Automate integration at this stable path. It contains all
-known GTIN/lot/expiry rows, including inactive and zero-quantity rows so Dataverse can deactivate
-previous inventory rather than silently retaining stale balances. `inventory_key` is a stable,
-Dataverse-safe SHA-256 alternate key.
+The application maintains atomic, read-only projections under `exports`. Point the externally owned
+Power Automate flow only at `exports/active-inventory.csv`. `inactive-inventory.csv` retains closed or
+non-available lots, `history-ledger.csv` provides bounded routine history, and
+`inventory-manifest.json` records completeness, row counts, newest event time, and the active-file
+checksum. `inventory_key` is a stable, Dataverse-safe SHA-256 alternate key. The Java application has
+no Dataverse permissions, connector, credentials, or service account.
 
 The file is rebuilt atomically from immutable events after each successful rescan and is not rewritten
 when its content is unchanged. Treat it as an integration output: never edit it. See
@@ -85,3 +86,8 @@ Do not delete or rewrite individual event files. Retention periods are controlle
 records policy; restoring a backup must restore the entire event set, not selected months. Per-user
 pending writes live under `%LOCALAPPDATA%\MedicalSupply\pending` and should be included in workstation
 recovery procedures until their count returns to zero.
+
+Shared history policy defaults to 730 days with at most 50 readily accessible entries per lot. The
+policy is stored as an audited shared event. Immutable source events remain authoritative; checkpoint
+metadata is a rebuildable validation cache and never replaces them. Launch with `--demo` for a visibly
+marked local demonstration environment that cannot target the configured production root.

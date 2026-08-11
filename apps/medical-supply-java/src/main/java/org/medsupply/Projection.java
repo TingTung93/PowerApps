@@ -35,6 +35,13 @@ public final class Projection {
             product.source = e.payload(SupplyEvents.K_SOURCE);
             product.unitPrice = parseDouble(e.payload(SupplyEvents.K_UNIT_PRICE));
             product.par = parseInt(e.payload(SupplyEvents.K_PAR), -1);
+            product.lookupUtc = e.payload(SupplyEvents.K_LOOKUP_UTC);
+            product.gudidSuggestion = e.payload(SupplyEvents.K_GUDID_SUGGESTION);
+            product.editedFields = e.payload(SupplyEvents.K_EDITED_FIELDS);
+            product.approvedByWindowsAccount = e.actorWindowsAccount.length() == 0 ? e.actor : e.actorWindowsAccount;
+            product.definitionEventId = e.eventId;
+            product.qualityFollowUp = product.name.length() == 0 || product.manufacturer.length() == 0
+                    || product.category.length() == 0;
             if (product.gtin.length() > 0) catalog.put(product.gtin, product);
             return;
         }
@@ -57,20 +64,34 @@ public final class Projection {
         if (e.payload(SupplyEvents.K_BARCODE).length() > 0) line.barcode = e.payload(SupplyEvents.K_BARCODE);
         line.lastEventUtc = e.occurredUtc;
         line.lastDevice = e.deviceId;
+        line.lastActorWindowsAccount = e.actorWindowsAccount.length() == 0 ? e.actor : e.actorWindowsAccount;
+        line.lastActorDisplayName = e.actorDisplayName;
         int qty = parseInt(e.payload(SupplyEvents.K_QUANTITY), 0);
         if (SupplyEvents.STOCK_RECEIVED.equals(type)) {
             line.quantity += qty;
             line.active = true;
+            if (line.disposition.length() == 0 || "ARCHIVED".equals(line.disposition)) line.disposition = "AVAILABLE";
         } else if (SupplyEvents.STOCK_PICKED.equals(type)) {
             line.quantity -= qty;
             if ("true".equals(e.payload(SupplyEvents.K_AUTO_ARCHIVE))) line.active = false;
         } else if (SupplyEvents.STOCK_ADJUSTED.equals(type)) {
             line.quantity = qty;
             line.active = true;
+        } else if (SupplyEvents.STOCK_CORRECTED.equals(type)) {
+            line.quantity = qty;
+            line.active = true;
+        } else if (SupplyEvents.STOCK_DISPOSITION_CHANGED.equals(type)) {
+            line.disposition = e.payload(SupplyEvents.K_DISPOSITION);
+            line.dispositionReason = e.payload(SupplyEvents.K_REASON);
+            line.active = "AVAILABLE".equals(line.disposition);
         } else if (SupplyEvents.STOCK_ARCHIVED.equals(type) || SupplyEvents.STOCK_VOIDED.equals(type)) {
             line.active = false;
+            line.disposition = SupplyEvents.STOCK_VOIDED.equals(type) ? "DESTROYED" : "ARCHIVED";
+            line.dispositionReason = e.payload(SupplyEvents.K_REASON);
         } else if (SupplyEvents.STOCK_RESTORED.equals(type)) {
             line.active = true;
+            line.disposition = "AVAILABLE";
+            line.dispositionReason = e.payload(SupplyEvents.K_REASON);
         }
     }
 

@@ -14,6 +14,9 @@ public final class SupplyEvent {
     public String deviceId = "";
     public String sessionId = "";
     public String actor = "";
+    public String actorWindowsAccount = "";
+    public String actorDisplayName = "";
+    public String actorRegistrationRecordId = "";
     public final Map<String, String> payload = new LinkedHashMap<String, String>();
 
     public String payload(String key) {

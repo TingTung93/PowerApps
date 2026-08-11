@@ -11,6 +11,13 @@
 | Negative guard | Picking more than on-hand is rejected and quantity is unchanged | | |
 | Zero auto-archive | Picking the final unit archives the lot | | |
 | Archive/restore | Archived lot is searchable and restore creates a history entry | | |
+| Automatic GUDID | Unknown exact GTIN is server-verified, registered once, and batch posting continues | | |
+| Stacked UDI | Primary/production and production/primary scans resolve to one lot; cancel and timeout do not cross-pair | | |
+| Disposition/FEFO | Non-Available lot cannot issue; earlier eligible lot is recommended without substitution | | |
+| Correction | Superseding event links to original; original event file remains unchanged | | |
+| Integration | Active/inactive/history files and complete manifest agree; optional acknowledgment is clearly external | | |
+| Identity snapshot | History retains event-time human name and Windows account after later onboarding-name change | | |
+| Accessibility | Keyboard-only dialogs, visible focus, status announcements, 200% zoom, and 100/125/150% scaling | | |
 | Catalog controls | Edit and retire actions work without browser prompts | | |
 | Filters | Manufacturer and category filters narrow Inventory | | |
 | Distro management | Valid addresses save and replay on another refresh | | |

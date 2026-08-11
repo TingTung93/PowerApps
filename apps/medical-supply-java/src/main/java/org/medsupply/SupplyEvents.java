@@ -13,6 +13,9 @@ public final class SupplyEvents {
     public static final String STOCK_VOIDED = "STOCK_VOIDED";
     public static final String STOCK_RESTORED = "STOCK_RESTORED";
     public static final String DISTRO_UPDATED = "DISTRO_UPDATED";
+    public static final String STOCK_DISPOSITION_CHANGED = "STOCK_DISPOSITION_CHANGED";
+    public static final String STOCK_CORRECTED = "STOCK_CORRECTED";
+    public static final String SHARED_CONFIG_UPDATED = "SHARED_CONFIG_UPDATED";
     public static final String K_MEMBERS = "members";
 
     public static final String K_GTIN = "gtin";
@@ -30,16 +33,33 @@ public final class SupplyEvents {
     public static final String K_SOURCE = "source";
     public static final String K_REASON = "reason";
     public static final String K_AUTO_ARCHIVE = "autoArchive";
+    public static final String K_SERIAL = "serial";
+    public static final String K_DISPOSITION = "disposition";
+    public static final String K_SUPERSEDES_EVENT_ID = "supersedesEventId";
+    public static final String K_HISTORY_RETENTION_DAYS = "historyRetentionDays";
+    public static final String K_HISTORY_ENTRIES_PER_LOT = "historyEntriesPerLot";
+    public static final String K_LOOKUP_UTC = "lookupUtc";
+    public static final String K_GUDID_SUGGESTION = "gudidSuggestion";
+    public static final String K_EDITED_FIELDS = "editedFields";
 
     public static final class Identity {
         public final String deviceId;
         public final String actor;
         public final String sessionId;
+        public final String displayName;
+        public final String registrationRecordId;
 
         public Identity(String deviceId, String actor, String sessionId) {
+            this(deviceId, actor, sessionId, "", "");
+        }
+
+        public Identity(String deviceId, String actor, String sessionId, String displayName,
+                String registrationRecordId) {
             this.deviceId = deviceId;
             this.actor = actor;
             this.sessionId = sessionId;
+            this.displayName = displayName;
+            this.registrationRecordId = registrationRecordId;
         }
     }
 
@@ -70,9 +90,40 @@ public final class SupplyEvents {
 
     public static SupplyEvent stockReceived(Identity id, String nowIso, String gtin, String lot,
             String expirationIso, String barcode, int quantity) {
+        return stockReceived(id, nowIso, gtin, lot, expirationIso, barcode, quantity, "");
+    }
+
+    public static SupplyEvent stockReceived(Identity id, String nowIso, String gtin, String lot,
+            String expirationIso, String barcode, int quantity, String serial) {
         SupplyEvent e = stock(STOCK_RECEIVED, id, nowIso, gtin, lot, expirationIso);
         e.payload.put(K_BARCODE, nz(barcode));
         e.payload.put(K_QUANTITY, Integer.toString(quantity));
+        e.payload.put(K_SERIAL, nz(serial));
+        return e;
+    }
+
+    public static SupplyEvent dispositionChanged(Identity id, String nowIso, String gtin, String lot,
+            String expirationIso, String disposition, String reason) {
+        SupplyEvent e = stock(STOCK_DISPOSITION_CHANGED, id, nowIso, gtin, lot, expirationIso);
+        e.payload.put(K_DISPOSITION, nz(disposition));
+        e.payload.put(K_REASON, nz(reason));
+        return e;
+    }
+
+    public static SupplyEvent corrected(Identity id, String nowIso, String gtin, String lot,
+            String expirationIso, int absoluteQuantity, String supersedes, String reason) {
+        SupplyEvent e = stock(STOCK_CORRECTED, id, nowIso, gtin, lot, expirationIso);
+        e.payload.put(K_QUANTITY, Integer.toString(absoluteQuantity));
+        e.payload.put(K_SUPERSEDES_EVENT_ID, nz(supersedes));
+        e.payload.put(K_REASON, nz(reason));
+        return e;
+    }
+
+    public static SupplyEvent sharedConfigUpdated(Identity id, String nowIso, int retentionDays,
+            int entriesPerLot) {
+        SupplyEvent e = base(SHARED_CONFIG_UPDATED, id, nowIso);
+        e.payload.put(K_HISTORY_RETENTION_DAYS, Integer.toString(retentionDays));
+        e.payload.put(K_HISTORY_ENTRIES_PER_LOT, Integer.toString(entriesPerLot));
         return e;
     }
 
@@ -145,6 +196,9 @@ public final class SupplyEvents {
         e.eventType = type;
         e.deviceId = id.deviceId;
         e.actor = id.actor;
+        e.actorWindowsAccount = id.actor;
+        e.actorDisplayName = id.displayName;
+        e.actorRegistrationRecordId = id.registrationRecordId;
         e.sessionId = id.sessionId;
         e.occurredUtc = nowIso;
         e.recordedUtc = nowIso;

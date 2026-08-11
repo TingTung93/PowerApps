@@ -2,7 +2,7 @@
 
 ## Purpose and authority
 
-`exports/current-inventory.csv` is the single integration file watched by Power Automate. It is a
+`exports/active-inventory.csv` is the single regular integration file watched by Power Automate. It is a
 replaceable current-state projection. The immutable JSON records under `events/` remain the audit and
 rebuild authority; Dataverse is a downstream operational view.
 
@@ -30,26 +30,33 @@ Create a `Medical Supply Inventory` table with these columns. Publisher prefixes
 | `manufacturer` | Text (300) | No | Current catalog manufacturer. |
 | `category` | Text (200) | No | Current catalog category. |
 | `quantity` | Whole number | Yes | Current on-hand projection. |
-| `active` | Yes/No | Yes | False means retained for downstream deactivation/history. |
+| `disposition` | Text (40) | Yes | Active export rows are `AVAILABLE`. |
+| `disposition_reason` | Multiline text | No | Reason for the latest lifecycle change. |
 | `unit_price` | Currency or decimal | No | Confirm local currency policy before using Currency. |
 | `par_level` | Whole number | No | `-1` means no PAR is configured; map it to null if preferred. |
 | `last_activity_utc` | Date and time, time-zone independent | Yes | Used to reject stale updates. |
+| `last_operator_name` | Text (120) | No | Event-time registered human name. |
+| `last_windows_account` | Text (200) | Yes | Durable Windows-account attribution. |
 
 ## Flow outline
 
-1. Trigger on modification of `exports/current-inventory.csv` in the OneDrive for Business account
+1. Trigger on modification of `exports/active-inventory.csv` in the OneDrive for Business account
    that owns the synchronized folder. Configure trigger concurrency to `1`.
-2. Get the file content, parse RFC 4180 CSV (quoted commas and escaped quotes must be supported), and
-   validate the exact header before processing rows.
+2. Read `exports/inventory-manifest.json` and continue only when `complete=true`. Retain its active
+   checksum and row count for reconciliation. Get the CSV content, parse RFC 4180 CSV (quoted commas
+   and escaped quotes must be supported), and validate the exact header before processing rows.
 3. For each row, locate/upsert `Medical Supply Inventory` by the `inventory_key` alternate key.
 4. Before updating an existing row, compare `last_activity_utc`. Skip the incoming row if it is older
    than the Dataverse value. This prevents a workstation with a partially synchronized event set from
    rolling inventory backward.
-5. Map `active=false` and zero quantity explicitly. Do not delete a Dataverse row merely because it is
-   absent from one file observation.
+5. Deactivate a prior Dataverse row that is absent only after a complete projection has been read and
+   its row count/checksum accepted. Never infer deletion from an incomplete observation.
 6. Record a synchronization-run row containing trigger file identity, start/end UTC, processed,
    inserted, updated, skipped-stale, failed counts, and the error summary.
-7. On any row failure, terminate the run as failed and notify the designated support owner. Repeated
+7. If authorized, write `exports/power-automate-acknowledgment.json` with `projectionChecksum`,
+   `processedUtc`, `flowRunId`, row counts, stale skips, and error summary. This artifact is optional,
+   externally owned operational evidence; its absence is not an application error.
+8. On any row failure, terminate the run as failed and notify the designated support owner. Repeated
    trigger delivery must be safe; the stable key and timestamp comparison make processing idempotent.
 
 ## Operational cautions

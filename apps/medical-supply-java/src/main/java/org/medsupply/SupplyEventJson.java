@@ -16,6 +16,9 @@ public final class SupplyEventJson {
         root.put("deviceId", event.deviceId);
         root.put("sessionId", event.sessionId);
         root.put("actor", event.actor);
+        root.put("actorWindowsAccount", event.actorWindowsAccount);
+        root.put("actorDisplayName", event.actorDisplayName);
+        root.put("actorRegistrationRecordId", event.actorRegistrationRecordId);
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         for (Map.Entry<String, String> field : event.payload.entrySet())
             payload.put(field.getKey(), field.getValue());
@@ -36,6 +39,10 @@ public final class SupplyEventJson {
         e.deviceId = Json.str(root, "deviceId");
         e.sessionId = Json.str(root, "sessionId");
         e.actor = Json.str(root, "actor");
+        e.actorWindowsAccount = Json.str(root, "actorWindowsAccount");
+        e.actorDisplayName = Json.str(root, "actorDisplayName");
+        e.actorRegistrationRecordId = Json.str(root, "actorRegistrationRecordId");
+        if (e.actorWindowsAccount.length() == 0) e.actorWindowsAccount = e.actor;
         Map<String, Object> payload = Json.asMap(root.get("payload"));
         for (Map.Entry<String, Object> entry : payload.entrySet())
             e.payload.put(entry.getKey(), entry.getValue() == null ? "" : Json.str(payload, entry.getKey()));

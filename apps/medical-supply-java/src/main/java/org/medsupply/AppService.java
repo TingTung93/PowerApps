@@ -20,6 +20,10 @@ public final class AppService {
     private final List<String> errors = new ArrayList<String>();
     private String refreshedUtc = "";
     private String inventoryLedgerWarning = "";
+    private InventoryLedgerWriter.Publication publication;
+    private int historyRetentionDays = 730;
+    private int historyEntriesPerLot = 50;
+    private final Map<String, UdiAssemblySession> udiSessions = new LinkedHashMap<String, UdiAssemblySession>();
 
     public AppService(AppConfig config, GudidClient gudid) {
         this.config = config;
@@ -68,6 +72,12 @@ public final class AppService {
         events.addAll(loaded.events);
         errors.addAll(loaded.errors);
         projection = Projection.replay(events);
+        historyRetentionDays = 730;
+        historyEntriesPerLot = 50;
+        for (SupplyEvent event : events) if (SupplyEvents.SHARED_CONFIG_UPDATED.equals(event.eventType)) {
+            historyRetentionDays = bounded(event.payload(SupplyEvents.K_HISTORY_RETENTION_DAYS), 730, 1, 3650);
+            historyEntriesPerLot = bounded(event.payload(SupplyEvents.K_HISTORY_ENTRIES_PER_LOT), 50, 1, 50);
+        }
         for (StockLine line : projection.stock()) {
             if (line.quantity < 0)
                 errors.add("Negative inventory detected for " + line.itemKey
@@ -75,7 +85,11 @@ public final class AppService {
         }
         inventoryLedgerWarning = "";
         if (errors.isEmpty()) try {
-            new InventoryLedgerWriter().write(store.getSharedRoot(), projection.stock());
+            publication = new InventoryLedgerWriter().write(store.getSharedRoot(), projection.stock(), events,
+                    historyRetentionDays, historyEntriesPerLot, true);
+            new CheckpointWriter().write(store.getSharedRoot(), events, projection);
+            if (store.pendingCount() == 0) new HistoryBundleWriter().writeClosedMonths(
+                    store.getSharedRoot(), events, Instant.now());
         } catch (IOException ex) {
             inventoryLedgerWarning = "Current inventory export was not updated: " + ex.getMessage();
         }
@@ -118,7 +132,9 @@ public final class AppService {
     }
 
     public SupplyEvents.Identity identity() {
-        return new SupplyEvents.Identity(config.deviceId, config.actor, config.activeSessionId);
+        UserOnboardingLedger.State user = onboarding();
+        return new SupplyEvents.Identity(config.deviceId, config.actor, config.activeSessionId,
+                user.displayName, user.recordId);
     }
 
     EventStore store() {
@@ -158,6 +174,14 @@ public final class AppService {
         value.put("inventoryLedgerReady", Boolean.valueOf(store != null && inventoryLedgerWarning.length() == 0
                 && Files.isRegularFile(store.getSharedRoot().resolve(InventoryLedgerWriter.RELATIVE_PATH))));
         value.put("inventoryLedgerWarning", inventoryLedgerWarning);
+        value.put("integration", integrationMap());
+        value.put("historyRetentionDays", Integer.valueOf(historyRetentionDays));
+        value.put("historyEntriesPerLot", Integer.valueOf(historyEntriesPerLot));
+        value.put("demoMode", Boolean.valueOf(config.demoMode));
+        String version = AppService.class.getPackage().getImplementationVersion();
+        value.put("applicationVersion", version == null ? "development" : version);
+        value.put("reliability", store == null ? new LinkedHashMap<String, Object>()
+                : ReliabilityHealth.inspect(store.getSharedRoot(), store.pendingCount(), errors));
         value.put("dashboard", metricsMap(dashboard(now)));
         value.put("stock", stockMaps());
         value.put("catalog", catalogMaps());
@@ -217,6 +241,8 @@ public final class AppService {
         value.put("scannerSound", Boolean.valueOf(config.scannerSound));
         value.put("scannerAutoSubmit", Boolean.valueOf(config.scannerAutoSubmit));
         value.put("scannerDefaultQuantity", Integer.valueOf(config.scannerDefaultQuantity));
+        value.put("gudidAutoRegistration", Boolean.valueOf(config.gudidAutoRegistration));
+        value.put("compactMode", Boolean.valueOf(config.compactMode));
         return value;
     }
 
@@ -255,6 +281,8 @@ public final class AppService {
         int scannerDefaultQuantity = values.containsKey("scannerDefaultQuantity")
                 ? intSetting(values, "scannerDefaultQuantity", 1, 9999)
                 : config.scannerDefaultQuantity;
+        boolean gudidAutoRegistration = Boolean.parseBoolean(setting(values, "gudidAutoRegistration", "true"));
+        boolean compactMode = Boolean.parseBoolean(setting(values, "compactMode", "false"));
 
         config.deviceId = deviceId;
         config.gudidEnabled = gudidEnabled;
@@ -268,6 +296,8 @@ public final class AppService {
         config.scannerSound = scannerSound;
         config.scannerAutoSubmit = scannerAutoSubmit;
         config.scannerDefaultQuantity = scannerDefaultQuantity;
+        config.gudidAutoRegistration = gudidAutoRegistration;
+        config.compactMode = compactMode;
         if (config.gudidEnabled && gudid == null) {
             gudid = new GudidClient(config.gudidEndpoint, new HttpsFetcher());
         }
@@ -324,6 +354,8 @@ public final class AppService {
             row.put("barcode", line.barcode);
             row.put("quantity", Integer.valueOf(line.quantity));
             row.put("active", Boolean.valueOf(line.active));
+            row.put("disposition", line.disposition);
+            row.put("dispositionReason", line.dispositionReason);
             row.put("name", line.name);
             row.put("manufacturer", line.manufacturer);
             row.put("category", line.category);
@@ -347,6 +379,12 @@ public final class AppService {
             row.put("par", Integer.valueOf(p.par));
             row.put("notes", p.notes);
             row.put("source", p.source);
+            row.put("lookupUtc", p.lookupUtc);
+            row.put("gudidSuggestion", p.gudidSuggestion);
+            row.put("editedFields", p.editedFields);
+            row.put("approvedByWindowsAccount", p.approvedByWindowsAccount);
+            row.put("definitionEventId", p.definitionEventId);
+            row.put("qualityFollowUp", Boolean.valueOf(p.qualityFollowUp));
             row.put("active", Boolean.valueOf(p.active));
             rows.add(row);
         }
@@ -392,6 +430,27 @@ public final class AppService {
         return Gs1Parser.parse(raw);
     }
 
+    public synchronized Map<String, Object> assembleUdi(String sessionKey, String symbol,
+            boolean completePending, boolean cancel) {
+        String key = sessionKey == null || sessionKey.trim().length() == 0 ? "default" : sessionKey.trim();
+        UdiAssemblySession session = udiSessions.get(key);
+        if (session == null) { session = new UdiAssemblySession(); udiSessions.put(key, session); }
+        if (cancel) { session.cancel(); return udiMap(new UdiAssemblySession.Result("CANCELLED", "", "", "", new Gs1Scan())); }
+        UdiAssemblySession.Result result = completePending ? session.completePrimaryOnly()
+                : session.accept(symbol, System.currentTimeMillis());
+        return udiMap(result);
+    }
+
+    private static Map<String, Object> udiMap(UdiAssemblySession.Result result) {
+        Map<String, Object> value = new LinkedHashMap<String, Object>();
+        value.put("status", result.status); value.put("firstSymbol", result.firstSymbol);
+        value.put("secondSymbol", result.secondSymbol); value.put("combined", result.combined);
+        value.put("gtin", result.parsed.gtin); value.put("lot", result.parsed.lot);
+        value.put("expirationIso", result.parsed.expirationIso); value.put("serial", result.parsed.serial);
+        value.put("requiresConfirmation", Boolean.valueOf(result.parsed.requiresConfirmation));
+        value.put("note", result.parsed.note); return value;
+    }
+
     public synchronized Map<String, Object> receive(String raw, int quantity, boolean force)
             throws IOException {
         requireConfigured();
@@ -417,7 +476,7 @@ public final class AppService {
             return response;
         }
         boolean queued = appendEvent(SupplyEvents.stockReceived(identity(), nowIso(),
-                parsed.gtin, parsed.lot, parsed.expirationIso, parsed.raw, quantity));
+                parsed.gtin, parsed.lot, parsed.expirationIso, parsed.raw, quantity, parsed.serial));
         reload();
         Map<String, Object> response = ok("Received " + quantity + " of " + parsed.gtin + ".");
         delivery(response, queued);
@@ -439,6 +498,7 @@ public final class AppService {
         response.put("gtin", parsed.gtin);
         response.put("lot", parsed.lot);
         response.put("expirationIso", parsed.expirationIso);
+        response.put("serial", parsed.serial);
         response.put("barcode", parsed.raw);
         CatalogProduct product = projection.catalog().get(parsed.gtin);
         if (product != null && !product.active)
@@ -481,13 +541,21 @@ public final class AppService {
             Map<String, Object> row = new LinkedHashMap<String, Object>();
             row.put("eventType", event.eventType);
             row.put("occurredUtc", event.occurredUtc);
-            row.put("actor", event.actor);
-            UserOnboardingLedger.State eventUser = userLedger == null ? null : userLedger.state(event.actor);
-            row.put("actorDisplayName", eventUser == null ? "" : eventUser.displayName);
+            String account = event.actorWindowsAccount.length() == 0 ? event.actor : event.actorWindowsAccount;
+            row.put("actor", account);
+            UserOnboardingLedger.State eventUser = userLedger == null ? null : userLedger.state(account);
+            String captured = event.actorDisplayName;
+            row.put("actorDisplayName", captured.length() > 0 ? captured
+                    : eventUser == null ? "" : eventUser.displayName);
+            row.put("identityCaptured", Boolean.valueOf(captured.length() > 0));
+            row.put("eventId", event.eventId);
             row.put("change", change);
             row.put("balance", Integer.valueOf(balance));
             row.put("reason", event.payload(SupplyEvents.K_REASON));
             row.put("barcode", event.payload(SupplyEvents.K_BARCODE));
+            row.put("serial", event.payload(SupplyEvents.K_SERIAL));
+            row.put("disposition", event.payload(SupplyEvents.K_DISPOSITION));
+            row.put("supersedesEventId", event.payload(SupplyEvents.K_SUPERSEDES_EVENT_ID));
             history.add(row);
         }
         Map<String, Object> response = new LinkedHashMap<String, Object>();
@@ -612,8 +680,19 @@ public final class AppService {
         if (name == null || name.trim().length() == 0)
             throw new BadRequest("Product name is required.");
         String normalizedSource = source == null ? "MANUAL" : source.trim().toUpperCase();
-        if (!"MANUAL".equals(normalizedSource) && !"GUDID".equals(normalizedSource))
-            throw new BadRequest("Product source must be MANUAL or GUDID.");
+        GudidResult verified = null;
+        if ("GUDID".equals(normalizedSource)) {
+            if (gudid == null || !config.gudidEnabled) throw new BadRequest("GUDID provenance requires an enabled server lookup.");
+            verified = gudid.lookup(gtin.trim());
+            if (verified.lookupFailed || !verified.found)
+                throw new BadRequest("GUDID provenance could not be verified; save as manual or retry lookup.");
+            boolean edited = !same(name, verified.suggestedName()) || !same(manufacturer, verified.companyName)
+                    || !same(category, verified.suggestedCategory());
+            if (edited) normalizedSource = "GUDID_WITH_OPERATOR_EDITS";
+        }
+        if (!("MANUAL".equals(normalizedSource) || "GUDID".equals(normalizedSource)
+                || "GUDID_WITH_OPERATOR_EDITS".equals(normalizedSource) || "IMPORTED".equals(normalizedSource)))
+            throw new BadRequest("Product source is invalid.");
         boolean update = projection.catalog().containsKey(gtin);
         if (update && !projection.catalog().get(gtin).active)
             throw new BadRequest("This product is retired. RC1 does not permit silent reactivation.");
@@ -622,9 +701,89 @@ public final class AppService {
                         category, unitPrice, par, notes, normalizedSource)
                 : SupplyEvents.productRegistered(identity(), nowIso(), gtin, name, manufacturer,
                         category, unitPrice, par, notes, normalizedSource);
+        if (verified != null) {
+            event.payload.put(SupplyEvents.K_LOOKUP_UTC, nowIso());
+            event.payload.put(SupplyEvents.K_GUDID_SUGGESTION, gudidJson(verified));
+            List<String> edited = new ArrayList<String>();
+            if (!same(name, verified.suggestedName())) edited.add("name");
+            if (!same(manufacturer, verified.companyName)) edited.add("manufacturer");
+            if (!same(category, verified.suggestedCategory())) edited.add("category");
+            event.payload.put(SupplyEvents.K_EDITED_FIELDS, String.join(",", edited));
+        }
         boolean queued = appendEvent(event);
         reload();
         return ok(update ? "Product updated." : "Product registered.", queued);
+    }
+
+    public synchronized Map<String, Object> autoRegisterFromGudid(String gtin) throws IOException {
+        requireConfigured(); reload(); requireCompleteTrail();
+        String clean = gtin == null ? "" : gtin.trim();
+        if (!clean.matches("[0-9]{14}")) return outcome("NEEDS_REVIEW", "A valid 14-digit GTIN is required.");
+        CatalogProduct existing = projection.catalog().get(clean);
+        if (existing != null) return outcome("ALREADY_REGISTERED", "Product is already registered.");
+        if (!config.gudidAutoRegistration) return outcome("NEEDS_REVIEW", "Automatic GUDID registration is disabled.");
+        if (gudid == null || !config.gudidEnabled) return outcome("LOOKUP_UNAVAILABLE", "GUDID lookup is disabled.");
+        GudidResult result = gudid.lookup(clean);
+        if (result.lookupFailed) return outcome("LOOKUP_UNAVAILABLE", result.error);
+        if (!result.found) return outcome("NEEDS_REVIEW", "No matching GUDID definition was found.");
+        SupplyEvent event = SupplyEvents.productRegistered(identity(), nowIso(), clean,
+                result.suggestedName().length() == 0 ? "GTIN " + clean : result.suggestedName(),
+                result.companyName, result.suggestedCategory(), 0.0, -1, "", "GUDID");
+        event.payload.put(SupplyEvents.K_LOOKUP_UTC, nowIso());
+        event.payload.put(SupplyEvents.K_GUDID_SUGGESTION, gudidJson(result));
+        appendEvent(event); reload();
+        Map<String, Object> response = outcome("AUTO_REGISTERED", "Product registered from FDA AccessGUDID.");
+        response.put("qualityFollowUp", Boolean.valueOf(projection.catalog().get(clean).qualityFollowUp));
+        return response;
+    }
+
+    public synchronized Map<String, Object> changeDisposition(String gtin, String lot,
+            String expirationIso, String disposition, String reason) throws IOException {
+        requireConfigured(); reload(); requireCompleteTrail();
+        StockLine line = findStock(gtin, lot, expirationIso);
+        if (line == null) throw new BadRequest("Inventory lot was not found.");
+        String normalized = disposition == null ? "" : disposition.trim().toUpperCase();
+        if (!("AVAILABLE".equals(normalized) || "QUARANTINED".equals(normalized)
+                || "RECALLED".equals(normalized) || "EXPIRED".equals(normalized)
+                || "DAMAGED".equals(normalized) || "PENDING_REVIEW".equals(normalized)
+                || "ISSUED_CONSUMED".equals(normalized) || "ARCHIVED".equals(normalized)
+                || "DESTROYED".equals(normalized) || "WASTED".equals(normalized)))
+            throw new BadRequest("Invalid inventory disposition.");
+        if (reason == null || reason.trim().length() == 0) throw new BadRequest("A reason is required.");
+        boolean queued = appendEvent(SupplyEvents.dispositionChanged(identity(), nowIso(), gtin, lot,
+                expirationIso, normalized, reason.trim()));
+        reload(); return ok("Disposition changed to " + normalized.replace('_', ' ') + ".", queued);
+    }
+
+    public synchronized Map<String, Object> correct(String gtin, String lot, String expirationIso,
+            int quantity, String eventId, String reason) throws IOException {
+        requireConfigured(); reload(); requireCompleteTrail();
+        if (quantity < 0) throw new BadRequest("Quantity cannot be negative.");
+        if (findStock(gtin, lot, expirationIso) == null) throw new BadRequest("Inventory lot was not found.");
+        SupplyEvent original = null;
+        for (SupplyEvent candidate : events) if (candidate.eventId.equals(eventId)) original = candidate;
+        if (original == null) throw new BadRequest("The original event was not found.");
+        if (!ItemKey.of(gtin, lot, expirationIso).equals(original.payload(SupplyEvents.K_ITEM_KEY)))
+            throw new BadRequest("The original event belongs to a different lot.");
+        if (reason == null || reason.trim().length() == 0) throw new BadRequest("A correction reason is required.");
+        boolean queued = appendEvent(SupplyEvents.corrected(identity(), nowIso(), gtin, lot,
+                expirationIso, quantity, eventId, reason.trim()));
+        reload(); return ok("Correction recorded; the original event remains immutable.", queued);
+    }
+
+    public synchronized Map<String, Object> updateSharedHistorySettings(int retentionDays,
+            int entriesPerLot) throws IOException {
+        requireConfigured(); reload(); requireCompleteTrail();
+        if (retentionDays < 1 || retentionDays > 3650) throw new BadRequest("Retention must be 1 to 3650 days.");
+        if (entriesPerLot < 1 || entriesPerLot > 50) throw new BadRequest("History entries per lot must be 1 to 50.");
+        boolean queued = appendEvent(SupplyEvents.sharedConfigUpdated(identity(), nowIso(), retentionDays, entriesPerLot));
+        reload(); return ok("Shared history policy saved.", queued);
+    }
+
+    public synchronized Map<String, Object> republishProjection() {
+        requireConfigured(); reload();
+        if (!errors.isEmpty()) throw new BadRequest("Republish blocked because the audit trail is incomplete.");
+        return ok("Inventory projections republished.");
     }
 
     private Map<String, Object> gudidSuggestion(String gtin) {
@@ -667,6 +826,88 @@ public final class AppService {
         response.put("catalogNumber", result.catalogNumber);
         response.put("gmdnTerms", new java.util.ArrayList<String>(result.gmdnTerms));
         return response;
+    }
+
+    public synchronized Map<String, Object> sessionSummary() {
+        Map<String, Object> response = new LinkedHashMap<String, Object>();
+        int received = 0, issued = 0, adjustments = 0;
+        List<Object> receipts = new ArrayList<Object>();
+        for (SupplyEvent event : events) {
+            if (!config.activeSessionId.equals(event.sessionId)) continue;
+            int quantity = parseInt(event.payload(SupplyEvents.K_QUANTITY), 0);
+            if (SupplyEvents.STOCK_RECEIVED.equals(event.eventType)) received += quantity;
+            if (SupplyEvents.STOCK_PICKED.equals(event.eventType)) issued += quantity;
+            if (SupplyEvents.STOCK_ADJUSTED.equals(event.eventType)
+                    || SupplyEvents.STOCK_CORRECTED.equals(event.eventType)) adjustments++;
+            Map<String, Object> receipt = new LinkedHashMap<String, Object>();
+            receipt.put("eventId", event.eventId); receipt.put("eventType", event.eventType);
+            receipt.put("occurredUtc", event.occurredUtc);
+            receipt.put("gtin", event.payload(SupplyEvents.K_GTIN));
+            receipt.put("lot", event.payload(SupplyEvents.K_LOT));
+            receipt.put("expirationIso", event.payload(SupplyEvents.K_EXPIRATION));
+            receipt.put("quantity", Integer.valueOf(quantity)); receipts.add(receipt);
+        }
+        response.put("receivedUnits", Integer.valueOf(received));
+        response.put("issuedUnits", Integer.valueOf(issued));
+        response.put("adjustments", Integer.valueOf(adjustments));
+        response.put("pendingWrites", Integer.valueOf(store == null ? 0 : store.pendingCount()));
+        response.put("auditErrors", Integer.valueOf(errors.size()));
+        response.put("receipts", receipts);
+        return response;
+    }
+
+    private Map<String, Object> integrationMap() {
+        Map<String, Object> value = new LinkedHashMap<String, Object>();
+        value.put("configured", Boolean.valueOf(store != null));
+        value.put("status", "NOT_CONFIGURED");
+        if (store == null) return value;
+        Path root = store.getSharedRoot();
+        value.put("activePath", root.resolve(InventoryLedgerWriter.RELATIVE_PATH).toString());
+        value.put("inactivePath", root.resolve(InventoryLedgerWriter.INACTIVE_RELATIVE_PATH).toString());
+        value.put("historyPath", root.resolve(InventoryLedgerWriter.HISTORY_RELATIVE_PATH).toString());
+        if (publication != null) {
+            value.put("activeRows", Integer.valueOf(publication.activeRows));
+            value.put("inactiveRows", Integer.valueOf(publication.inactiveRows));
+            value.put("historyRows", Integer.valueOf(publication.historyRows));
+            value.put("checksum", publication.checksum);
+            value.put("maximumEventUtc", publication.maximumEventUtc);
+            value.put("status", "PUBLISHED_LOCALLY");
+        }
+        Path ack = root.resolve("exports").resolve("power-automate-acknowledgment.json");
+        if (Files.isRegularFile(ack)) try {
+            Map<String, Object> reported = Json.asMap(Json.parse(new String(Files.readAllBytes(ack),
+                    java.nio.charset.StandardCharsets.UTF_8)));
+            value.put("acknowledgment", reported);
+            String checksum = Json.str(reported, "projectionChecksum");
+            value.put("status", publication != null && publication.checksum.equals(checksum)
+                    ? "EXTERNALLY_REPORTED_SUCCESS" : "EXTERNAL_STATUS_STALE");
+        } catch (Exception ex) { value.put("acknowledgmentError", "Acknowledgment could not be read."); }
+        return value;
+    }
+
+    private static Map<String, Object> outcome(String outcome, String message) {
+        Map<String, Object> response = new LinkedHashMap<String, Object>();
+        response.put("ok", Boolean.valueOf("AUTO_REGISTERED".equals(outcome)
+                || "ALREADY_REGISTERED".equals(outcome)));
+        response.put("outcome", outcome); response.put("message", message == null ? "" : message);
+        return response;
+    }
+
+    private static String gudidJson(GudidResult result) {
+        Map<String, Object> data = new LinkedHashMap<String, Object>();
+        data.put("name", result.suggestedName()); data.put("manufacturer", result.companyName);
+        data.put("category", result.suggestedCategory()); data.put("brandName", result.brandName);
+        data.put("versionModelNumber", result.versionModelNumber); data.put("catalogNumber", result.catalogNumber);
+        return Json.write(data);
+    }
+
+    private static int bounded(String value, int fallback, int min, int max) {
+        try { return Math.max(min, Math.min(max, Integer.parseInt(value))); }
+        catch (Exception ex) { return fallback; }
+    }
+
+    private static boolean same(String left, String right) {
+        return (left == null ? "" : left.trim()).equals(right == null ? "" : right.trim());
     }
 
     private static int parseInt(String value, int fallback) {

@@ -29,12 +29,24 @@ public final class MedicalSupplyApp {
         }
         try {
             AppConfig config = AppConfig.load();
+            for (String arg : args) if ("--demo".equals(arg)) {
+                config.demoMode = true;
+                PathDemo.configure(config);
+            }
             GudidClient gudid = config.gudidEnabled
                     ? new GudidClient(config.gudidEndpoint, new HttpsFetcher()) : null;
             new BrowserServer(new AppService(config, gudid), config).startAndOpen();
         } catch (Exception ex) {
             System.err.println("Medical Supply UI failed: " + ex.getMessage());
             System.exit(1);
+        }
+    }
+
+    private static final class PathDemo {
+        static void configure(AppConfig config) throws Exception {
+            java.nio.file.Path root = config.localRoot.resolve("demo-data");
+            java.nio.file.Files.createDirectories(root);
+            config.sharedRoot = root;
         }
     }
 }

@@ -191,6 +191,9 @@ public final class BrowserServer {
         if ("/api/preview-receive".equals(path)) {
             return service.previewReceive(required(body, "raw"));
         }
+        if ("/api/udi/assemble".equals(path)) return service.assembleUdi(value(body, "sessionKey", "default"),
+                value(body, "symbol", ""), "true".equalsIgnoreCase(value(body, "completePending", "false")),
+                "true".equalsIgnoreCase(value(body, "cancel", "false")));
         if ("/api/item-history".equals(path)) {
             return service.itemHistory(required(body, "gtin"), value(body, "lot", ""),
                     value(body, "expirationIso", ""));
@@ -198,6 +201,9 @@ public final class BrowserServer {
         if ("/api/settings".equals(path)) {
             return service.updateSettings(body);
         }
+        if ("/api/shared-history-settings".equals(path))
+            return service.updateSharedHistorySettings(intValue(body, "historyRetentionDays", 730),
+                    intValue(body, "historyEntriesPerLot", 50));
         if ("/api/distro".equals(path)) return service.updateDistro(value(body, "members", ""));
         if ("/api/receive".equals(path)) {
             return service.receive(required(body, "raw"), intValue(body, "quantity", 1),
@@ -219,6 +225,13 @@ public final class BrowserServer {
             return service.restore(required(body, "gtin"), value(body, "lot", ""),
                     value(body, "expirationIso", ""), value(body, "reason", "Restored by operator"));
         }
+        if ("/api/disposition".equals(path))
+            return service.changeDisposition(required(body, "gtin"), value(body, "lot", ""),
+                    value(body, "expirationIso", ""), required(body, "disposition"), required(body, "reason"));
+        if ("/api/correct".equals(path))
+            return service.correct(required(body, "gtin"), value(body, "lot", ""),
+                    value(body, "expirationIso", ""), intValue(body, "quantity", 0),
+                    required(body, "eventId"), required(body, "reason"));
         if ("/api/archive-expired".equals(path)) return service.archiveExpired(now);
         if ("/api/retire-product".equals(path))
             return service.retireProduct(required(body, "gtin"), required(body, "reason"));
@@ -231,6 +244,10 @@ public final class BrowserServer {
         if ("/api/gudid".equals(path)) {
             return service.lookupGudid(required(body, "gtin"));
         }
+        if ("/api/gudid/auto-register".equals(path))
+            return service.autoRegisterFromGudid(required(body, "gtin"));
+        if ("/api/integration/republish".equals(path)) return service.republishProjection();
+        if ("/api/session-summary".equals(path)) return service.sessionSummary();
         if ("/api/report".equals(path)) {
             ManagementReport.Result result = service.writeManagementReport(now);
             Map<String, Object> response = message("Management report written.");

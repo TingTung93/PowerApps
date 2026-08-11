@@ -9,6 +9,12 @@ public final class CatalogProduct {
     public String source = "";
     public double unitPrice;
     public int par = -1;
+    public String lookupUtc = "";
+    public String gudidSuggestion = "";
+    public String editedFields = "";
+    public String approvedByWindowsAccount = "";
+    public String definitionEventId = "";
+    public boolean qualityFollowUp;
     public boolean active = true;
 
     public boolean hasPar() {

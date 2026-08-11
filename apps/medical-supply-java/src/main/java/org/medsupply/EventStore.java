@@ -231,6 +231,9 @@ public final class EventStore {
         Instant.parse(event.recordedUtc);
         required(event.deviceId, "deviceId", 100);
         required(event.actor, "actor", 200);
+        if (event.actorWindowsAccount.length() > 200 || event.actorDisplayName.length() > 120
+                || event.actorRegistrationRecordId.length() > 100)
+            throw new IllegalArgumentException("Invalid operator snapshot");
         String type = event.eventType;
         for (Map.Entry<String, String> field : event.payload.entrySet()) {
             if (!allowedPayload(type, field.getKey()))
@@ -249,6 +252,10 @@ public final class EventStore {
         } else if (SupplyEvents.DISTRO_UPDATED.equals(type)) {
             if (event.payload(SupplyEvents.K_MEMBERS).length() > 10000)
                 throw new IllegalArgumentException("members is too long");
+        } else if (SupplyEvents.SHARED_CONFIG_UPDATED.equals(type)) {
+            integer(event.payload(SupplyEvents.K_HISTORY_RETENTION_DAYS), "historyRetentionDays", 1);
+            int entries = integer(event.payload(SupplyEvents.K_HISTORY_ENTRIES_PER_LOT), "historyEntriesPerLot", 1);
+            if (entries > 50) throw new IllegalArgumentException("historyEntriesPerLot must not exceed 50");
         } else if (isStockType(type)) {
             String gtin = required(event.payload(SupplyEvents.K_GTIN), "gtin", 64);
             String lot = event.payload(SupplyEvents.K_LOT);
@@ -263,8 +270,16 @@ public final class EventStore {
                 throw new IllegalArgumentException("itemKey does not match stock identity");
             if (SupplyEvents.STOCK_RECEIVED.equals(type) || SupplyEvents.STOCK_PICKED.equals(type))
                 integer(event.payload(SupplyEvents.K_QUANTITY), "quantity", 1);
-            if (SupplyEvents.STOCK_ADJUSTED.equals(type))
+            if (SupplyEvents.STOCK_ADJUSTED.equals(type) || SupplyEvents.STOCK_CORRECTED.equals(type))
                 integer(event.payload(SupplyEvents.K_QUANTITY), "quantity", 0);
+            if (SupplyEvents.STOCK_DISPOSITION_CHANGED.equals(type)) {
+                required(event.payload(SupplyEvents.K_DISPOSITION), "disposition", 40);
+                required(event.payload(SupplyEvents.K_REASON), "reason", 1000);
+            }
+            if (SupplyEvents.STOCK_CORRECTED.equals(type)) {
+                required(event.payload(SupplyEvents.K_SUPERSEDES_EVENT_ID), "supersedesEventId", 100);
+                required(event.payload(SupplyEvents.K_REASON), "reason", 1000);
+            }
             if ((SupplyEvents.STOCK_ARCHIVED.equals(type) || SupplyEvents.STOCK_VOIDED.equals(type))
                     && event.payload(SupplyEvents.K_REASON).trim().length() == 0)
                 throw new IllegalArgumentException("reason is required");
@@ -280,14 +295,18 @@ public final class EventStore {
         if (SupplyEvents.PRODUCT_REGISTERED.equals(type) || SupplyEvents.PRODUCT_UPDATED.equals(type))
             return oneOf(key, SupplyEvents.K_GTIN, SupplyEvents.K_NAME, SupplyEvents.K_MANUFACTURER,
                     SupplyEvents.K_CATEGORY, SupplyEvents.K_UNIT_PRICE, SupplyEvents.K_PAR,
-                    SupplyEvents.K_NOTES, SupplyEvents.K_SOURCE);
+                    SupplyEvents.K_NOTES, SupplyEvents.K_SOURCE, SupplyEvents.K_LOOKUP_UTC,
+                    SupplyEvents.K_GUDID_SUGGESTION, SupplyEvents.K_EDITED_FIELDS);
         if (SupplyEvents.PRODUCT_RETIRED.equals(type))
             return oneOf(key, SupplyEvents.K_GTIN, SupplyEvents.K_REASON);
         if (SupplyEvents.DISTRO_UPDATED.equals(type)) return SupplyEvents.K_MEMBERS.equals(key);
+        if (SupplyEvents.SHARED_CONFIG_UPDATED.equals(type))
+            return oneOf(key, SupplyEvents.K_HISTORY_RETENTION_DAYS, SupplyEvents.K_HISTORY_ENTRIES_PER_LOT);
         if (isStockType(type))
             return oneOf(key, SupplyEvents.K_GTIN, SupplyEvents.K_LOT, SupplyEvents.K_EXPIRATION,
                     SupplyEvents.K_ITEM_KEY, SupplyEvents.K_BARCODE, SupplyEvents.K_QUANTITY,
-                    SupplyEvents.K_REASON, SupplyEvents.K_AUTO_ARCHIVE);
+                    SupplyEvents.K_REASON, SupplyEvents.K_AUTO_ARCHIVE, SupplyEvents.K_SERIAL,
+                    SupplyEvents.K_DISPOSITION, SupplyEvents.K_SUPERSEDES_EVENT_ID);
         return false;
     }
 
@@ -299,7 +318,9 @@ public final class EventStore {
     private static boolean isStockType(String type) {
         return SupplyEvents.STOCK_RECEIVED.equals(type) || SupplyEvents.STOCK_PICKED.equals(type)
                 || SupplyEvents.STOCK_ADJUSTED.equals(type) || SupplyEvents.STOCK_ARCHIVED.equals(type)
-                || SupplyEvents.STOCK_VOIDED.equals(type) || SupplyEvents.STOCK_RESTORED.equals(type);
+                || SupplyEvents.STOCK_VOIDED.equals(type) || SupplyEvents.STOCK_RESTORED.equals(type)
+                || SupplyEvents.STOCK_DISPOSITION_CHANGED.equals(type)
+                || SupplyEvents.STOCK_CORRECTED.equals(type);
     }
 
     private static String required(String value, String label, int max) {

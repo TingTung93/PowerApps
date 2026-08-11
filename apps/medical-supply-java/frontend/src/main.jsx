@@ -61,7 +61,8 @@ const NAV_GROUPS = [
     ['archive', 'Archive', <RestoreRounded />], ['labels', 'Paper count ledger', <QrCode2Rounded />]
   ]],
   ['Management', [
-    ['management', 'Reports & planning', <AssessmentRounded />], ['registration', 'Product registration', <AppRegistrationRounded />]
+    ['management', 'Reports & planning', <AssessmentRounded />], ['registration', 'Product registration', <AppRegistrationRounded />],
+    ['integration', 'Integration status', <TroubleshootRounded />], ['session', 'End shift', <FactCheckRounded />]
   ]],
   ['Setup & support', [
     ['help', 'Help & walkthrough', <HelpOutlineRounded />], ['settings', 'Settings', <SettingsRounded />],
@@ -184,6 +185,7 @@ function App() {
           Audit trail may be incomplete: {state.unreadableEventCount || 0} load errors and {state.pendingCount || 0} pending events.
           Reports are blocked until this is resolved. See Diagnostics.
         </Alert>}
+        {state?.demoMode && <Alert severity="warning" variant="filled" sx={{ mb: 2 }}>DEMONSTRATION MODE — disposable local data; no production events or integration files are used.</Alert>}
         {!state ? <Typography>Loading…</Typography>
           : !state.configured && !['diagnostics', 'settings'].includes(view)
           ? <FolderPrompt run={run} />
@@ -191,7 +193,7 @@ function App() {
               dashboard: <Dashboard state={state} run={run} setView={navigate} />,
               scan: <Scan state={state} run={run} refresh={refresh} setToast={notify} />,
               issue: <Issue state={state} refresh={refresh} setToast={notify} />,
-              batch: <BatchScanner refresh={refresh} setToast={notify} setView={navigate} />,
+              batch: <BatchScanner state={state} refresh={refresh} setToast={notify} setView={navigate} />,
               inventory: <Inventory state={state} run={run} />,
               archive: <Archive state={state} run={run} />,
               count: <Count state={state} run={run} />,
@@ -199,6 +201,8 @@ function App() {
               registration: <Registration state={state} run={run} />,
               labels: <Labels state={state} />,
               settings: <Settings state={state} run={run} />,
+              integration: <IntegrationAdmin state={state} run={run} />,
+              session: <SessionReconciliation state={state} />,
               diagnostics: <Diagnostics state={state} run={run} />,
               help: <HelpCenter state={state} setView={navigate} />
             }[view]}
@@ -547,6 +551,7 @@ function Scan({ state, refresh, setToast }) {
     } catch { /* browser audio is best effort */ }
   }
   const reset = () => {
+    api.assembleUdi({ sessionKey: 'receive', cancel: 'true' }).catch(() => {})
     setCapture(''); setPrimary(''); setCombined(''); setPreview(null)
     setMetadata({ name: '', manufacturer: '', category: '' })
     setQty(String(scanner.scannerDefaultQuantity || 1)); focusScanner()
@@ -588,10 +593,16 @@ function Scan({ state, refresh, setToast }) {
   const acceptScan = async () => {
     const value = capture.trim(); if (!value || busy) return
     setCapture('')
-    if (separate && !primary) {
-      setPrimary(value); setStatus({ severity: 'info', text: 'Primary barcode captured — scan lot / expiration barcode' }); focusScanner(); return
+    if (smartStacked || separate) {
+      try {
+        const assembled = await api.assembleUdi({ sessionKey: 'receive', symbol: value })
+        if (assembled.status === 'WAITING') {
+          setPrimary(value); setStatus({ severity: 'info', text: 'First UDI symbol captured — scan its matching stacked symbol or continue with this symbol only' }); focusScanner(); return
+        }
+        if (assembled.status === 'COMPLETE') { setPrimary(''); await inspect(assembled.combined, true); return }
+      } catch (error) { setToast(error.message, 'error'); return }
     }
-    await inspect(primary ? `${primary}${String.fromCharCode(29)}${value}` : value)
+    await inspect(value, true)
   }
   const gudid = preview?.gudid || {}
   return <Stack spacing={2}>
@@ -615,7 +626,9 @@ function Scan({ state, refresh, setToast }) {
         onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); acceptScan() } }}
         helperText="Scanner Enter, CR/LF, and Tab suffixes are accepted. The field stays ready for the next label." />
       <Stack direction="row" spacing={1} sx={{ mt: 1 }}><Button variant="outlined" disabled={!capture.trim() || busy} onClick={acceptScan}>Process scan</Button>
-        {primary && preview && <Button variant="outlined" disabled={busy} onClick={() => inspect(primary, true)}>Use primary barcode only</Button>}
+        {primary && <Button variant="outlined" disabled={busy} onClick={async () => {
+          const assembled = await api.assembleUdi({ sessionKey: 'receive', completePending: 'true' }); setPrimary(''); await inspect(assembled.combined, true)
+        }}>Use captured symbol only</Button>}
         {(primary || preview) && <Button onClick={reset}>Cancel item</Button>}</Stack>
       {preview && <Stack spacing={2} sx={{ mt: 3 }}><Divider />
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 1 }}>
@@ -671,12 +684,16 @@ function Issue({ state, refresh, setToast }) {
       await refresh()
     } catch (e) { setStatus({ severity: 'error', text: `NOT ISSUED — ${e.message}` }); setToast(e.message, 'error') }
   }
+  const fefo = line && active.filter(row => row.gtin === line.gtin)
+    .sort((a, b) => (a.expirationIso || '9999').localeCompare(b.expirationIso || '9999'))[0]
   return <Stack spacing={2}><PageHeader title="Pick / issue" description="Scan the exact stock lot, confirm quantity, and return immediately to the next item." />
     <Card><CardContent><Alert severity={status.severity} variant="filled" sx={{ mb: 2 }}><Typography variant="h6">{status.text}</Typography></Alert>
       <TextField inputRef={ref} autoFocus fullWidth label="Scan stock label" value={scan} disabled={!!line} onChange={e => setScan(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); resolve() } }} />
       {line && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mt: 2 }} alignItems={{ sm: 'center' }}>
-        <Box sx={{ flexGrow: 1 }}><Typography fontWeight={700}>{line.name || line.gtin}</Typography><Typography variant="body2">Lot {line.lot || '—'} · expires {line.expirationIso || '—'} · {line.quantity} available</Typography></Box>
+        <Box sx={{ flexGrow: 1 }}><Typography fontWeight={700}>{line.name || line.gtin}</Typography><Typography variant="body2">Lot {line.lot || '—'} · expires {line.expirationIso || '—'} · {line.quantity} available</Typography>
+          {fefo?.itemKey === line.itemKey ? <Chip size="small" color="success" label="FEFO recommended lot" sx={{ mt: 1 }} />
+            : <Alert severity="warning" sx={{ mt: 1 }}>Earlier eligible lot {fefo?.lot || 'without a lot'} expires {fefo?.expirationIso || 'without a date'}. Confirm the physical label; this app will not substitute it.</Alert>}</Box>
         <TextField label="Quantity" type="number" value={qty} inputProps={{ min: 1, max: line.quantity }} onChange={e => setQty(e.target.value)} sx={{ width: 130 }} />
         <Button variant="contained" size="large" disabled={Number(qty) < 1 || Number(qty) > line.quantity} onClick={issue}>Confirm issue</Button>
         <Button onClick={() => { setLine(null); setScan(''); focus() }}>Cancel</Button>
@@ -685,15 +702,16 @@ function Issue({ state, refresh, setToast }) {
 }
 
 const BATCH_QUEUE_KEY = 'medsupply.batchScannerQueue'
-const isPrimaryOnlyUdi = value => /^(?:\]C1)?(?:\(01\)|01)\d{14}$/.test(value)
-const isStackedProductionUdi = value => /^(?:\]C1)?(?:\((?:10|11|17|21)\)|(?:10|11|17|21))/.test(value)
+const isPrimaryOnlyUdi = value => /^(?:\](?:C1|d2))?(?:\(01\)|01)\d{14}$/.test(value)
+const isStackedProductionUdi = value => /^(?:\](?:C1|d2))?(?:\((?:10|11|15|17|21)\)|(?:10|11|15|17|21))/.test(value)
 
-function BatchScanner({ refresh, setToast, setView }) {
+function BatchScanner({ state, refresh, setToast, setView }) {
   const [buffer, setBuffer] = useState('')
   const [posting, setPosting] = useState(false)
   const [smartStacked, setSmartStacked] = useState(true)
   const [registering, setRegistering] = useState(null)
   const [registration, setRegistration] = useState({ name: '', manufacturer: '', category: '' })
+  const [statusFilter, setStatusFilter] = useState('all')
   const [queue, setQueue] = useState(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem(BATCH_QUEUE_KEY) || '[]')
@@ -703,61 +721,64 @@ function BatchScanner({ refresh, setToast, setView }) {
     }
   })
   useUnsavedGuard(!!buffer.trim() || queue.some(item => item.status !== 'posted'))
-  const { pageRows: queueRows, pager: queuePager } = usePagedRows(queue)
 
   useEffect(() => {
     sessionStorage.setItem(BATCH_QUEUE_KEY, JSON.stringify(queue))
   }, [queue])
 
-  const addScan = rawValue => {
+  const addScan = async rawValue => {
     const raw = rawValue.trim()
     if (!raw) return
-    setQueue(current => {
-      let prepared = current
-      const last = prepared[prepared.length - 1]
-      if (smartStacked && last?.awaitingStacked && isStackedProductionUdi(raw)) {
-        const combined = `${last.raw}${String.fromCharCode(29)}${raw}`
-        const existing = prepared.slice(0, -1).find(item => item.raw === combined && item.status !== 'posted')
-        if (existing) return prepared.slice(0, -1).map(item => item.id === existing.id
-          ? { ...item, quantity: item.quantity + last.quantity, message: 'Stacked UDI combined' } : item)
-        return prepared.map(item => item.id === last.id
-          ? { ...item, raw: combined, awaitingStacked: false, message: 'Stacked UDI combined' } : item)
+    let completed = raw
+    let awaitingStacked = false
+    let pairedPendingId = null
+    let pairedFirstSymbol = null
+    if (smartStacked) try {
+      const last = queue[queue.length - 1]
+      if (last?.awaitingStacked) {
+        await api.assembleUdi({ sessionKey: 'batch', cancel: 'true' })
+        await api.assembleUdi({ sessionKey: 'batch', symbol: last.raw })
+        pairedPendingId = last.id
       }
-      if (last?.awaitingStacked) prepared = prepared.map(item => item.id === last.id
-        ? { ...item, awaitingStacked: false, message: 'Primary-only UDI' } : item)
-      const awaitingStacked = smartStacked && isPrimaryOnlyUdi(raw)
+      const assembled = await api.assembleUdi({ sessionKey: 'batch', symbol: raw })
+      awaitingStacked = assembled.status === 'WAITING'
+      if (assembled.status === 'COMPLETE') { completed = assembled.combined; pairedFirstSymbol = assembled.secondSymbol ? assembled.firstSymbol : null }
+    } catch (error) { setToast(`UDI assembly failed: ${error.message}`, 'error'); return }
+    setQueue(current => {
+      let prepared = current.filter(item => item.id !== pairedPendingId
+        && !(pairedFirstSymbol && item.awaitingStacked && item.raw === pairedFirstSymbol))
       if (awaitingStacked) return [...prepared, {
         id: `${Date.now()}-${Math.random()}`, raw, quantity: 1, status: 'queued', awaitingStacked: true,
-        message: 'Primary UDI captured — waiting for stacked production data'
+        message: 'First UDI symbol captured — waiting for its matching symbol'
       }]
-      const existing = prepared.find(item => item.raw === raw && item.status !== 'posted')
+      const existing = prepared.find(item => item.raw === completed && !['posted', 'auto-registered'].includes(item.status))
       if (existing) {
         return prepared.map(item => item.id === existing.id
-          ? { ...item, quantity: item.quantity + 1, status: 'queued', message: '' }
+          ? { ...item, quantity: item.quantity + 1, status: 'queued', message: pairedPendingId ? 'Stacked UDI combined' : '' }
           : item)
       }
       return [...prepared, {
         id: `${Date.now()}-${Math.random()}`,
-        raw,
+        raw: completed,
         quantity: 1,
         status: 'queued',
-        message: ''
+        message: pairedPendingId ? 'Stacked UDI combined by server' : ''
       }]
     })
   }
 
-  const acceptRelease = value => {
+  const acceptRelease = async value => {
     const parts = value.split(/\r\n|\n|\r/)
     if (parts.length === 1) {
       setBuffer(value)
       return
     }
-    parts.slice(0, -1).forEach(addScan)
+    for (const part of parts.slice(0, -1)) await addScan(part)
     setBuffer(parts[parts.length - 1])
   }
 
-  const finishBuffer = () => {
-    addScan(buffer)
+  const finishBuffer = async () => {
+    await addScan(buffer)
     setBuffer('')
   }
 
@@ -765,7 +786,7 @@ function BatchScanner({ refresh, setToast, setView }) {
     current.map(item => item.id === id ? { ...item, ...update } : item))
 
   const postBatch = async () => {
-    const pending = queue.filter(item => item.status !== 'posted')
+    const pending = queue.filter(item => !['posted', 'auto-registered'].includes(item.status))
     if (!pending.length) return
     setPosting(true)
     let posted = 0
@@ -773,12 +794,26 @@ function BatchScanner({ refresh, setToast, setView }) {
     for (const item of pending) {
       updateItem(item.id, { status: 'posting', message: '' })
       try {
+        const preview = await api.previewReceive({ raw: item.raw })
+        updateItem(item.id, { gtin: preview.gtin, lot: preview.lot, expirationIso: preview.expirationIso,
+          serial: preview.serial || '', product: preview.catalog?.name || preview.gudid?.name || '',
+          definition: preview.registered ? (preview.catalog?.source || 'Registered') : 'Unknown' })
         const result = await api.receive({
           raw: item.raw,
           quantity: String(item.quantity),
           force: 'false'
         })
         if (result.needsRegistration) {
+          if (state.settings?.gudidAutoRegistration && result.suggestion?.found) {
+            const registered = await api.autoRegister({ gtin: result.gtin })
+            if (['AUTO_REGISTERED', 'ALREADY_REGISTERED'].includes(registered.outcome)) {
+              const postedResult = await api.receive({ raw: item.raw, quantity: String(item.quantity), force: 'false' })
+              posted += 1
+              updateItem(item.id, { status: 'auto-registered', message: `${registered.message} ${postedResult.message}`,
+                definition: 'GUDID' })
+              continue
+            }
+          }
           unresolved += 1
           updateItem(item.id, {
             status: 'registration',
@@ -813,11 +848,16 @@ function BatchScanner({ refresh, setToast, setView }) {
   }
 
   const statusColor = status => ({
-    queued: 'default', posting: 'info', posted: 'success', registration: 'warning', error: 'error'
+    queued: 'default', posting: 'info', posted: 'success', 'auto-registered': 'success', registration: 'warning', error: 'error'
   }[status] || 'default')
-  const pendingCount = queue.filter(item => item.status !== 'posted').length
+  const isPosted = item => ['posted', 'auto-registered'].includes(item.status)
+  const pendingCount = queue.filter(item => !isPosted(item)).length
   const scanCount = queue.reduce((sum, item) => sum + item.quantity, 0)
-  const pendingUnits = queue.filter(item => item.status !== 'posted').reduce((sum, item) => sum + item.quantity, 0)
+  const pendingUnits = queue.filter(item => !isPosted(item)).reduce((sum, item) => sum + item.quantity, 0)
+  const filteredQueue = queue.filter(item => statusFilter === 'all' ||
+    (statusFilter === 'ready' && ['queued', 'posting'].includes(item.status)) ||
+    (statusFilter === 'review' && item.status === 'registration') || item.status === statusFilter)
+  const { pageRows: filteredRows, pager: filteredPager } = usePagedRows(filteredQueue)
 
   return (
     <Stack spacing={2}>
@@ -855,30 +895,38 @@ function BatchScanner({ refresh, setToast, setView }) {
         <Box sx={{ px: 2.5, py: 2, display: 'flex', justifyContent: 'space-between' }}>
           <Box><Typography variant="h6">Release queue</Typography>
             <Typography variant="body2" color="text.secondary">Nothing is written until Post batch is selected.</Typography></Box>
-          <Stack direction="row" spacing={1}>
-            <Button size="small" onClick={() => setQueue(current => current.filter(item => item.status !== 'posted'))}>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <FormControl size="small" sx={{ minWidth: 150 }}><InputLabel>Status</InputLabel><Select
+              value={statusFilter} label="Status" onChange={e => setStatusFilter(e.target.value)}>
+              <MenuItem value="all">All lines</MenuItem><MenuItem value="ready">Ready</MenuItem>
+              <MenuItem value="auto-registered">Auto-registered</MenuItem><MenuItem value="review">Needs review</MenuItem>
+              <MenuItem value="error">Error</MenuItem></Select></FormControl>
+            <Button size="small" onClick={() => setQueue(current => current.filter(item => !['posted', 'auto-registered'].includes(item.status)))}>
               Clear posted
             </Button>
             <Button size="small" color="error" onClick={() => { if (window.confirm(`Clear all ${queue.length} batch lines? This cannot be undone.`)) setQueue([]) }}>Clear all</Button>
           </Stack>
         </Box>
-        <Table size="small"><TableHead><TableRow><TableCell>Captured barcode</TableCell>
-          <TableCell sx={{ width: 130 }}>Quantity</TableCell><TableCell sx={{ width: 150 }}>Status</TableCell>
+        <Table size="small"><TableHead><TableRow><TableCell>Product / GTIN</TableCell><TableCell>Lot</TableCell>
+          <TableCell>Expiry / serial</TableCell><TableCell sx={{ width: 110 }}>Quantity</TableCell><TableCell sx={{ width: 150 }}>Definition / status</TableCell>
           <TableCell>Message</TableCell><TableCell sx={{ width: 120 }}>Action</TableCell></TableRow></TableHead>
-          <TableBody>{queueRows.map(item => <TableRow key={item.id}>
-            <TableCell sx={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>{item.raw}</TableCell>
+          <TableBody>{filteredRows.map(item => <TableRow key={item.id}>
+            <TableCell><Typography variant="body2" fontWeight={600}>{item.product || 'Not parsed yet'}</Typography>
+              <Typography variant="caption" sx={{ fontFamily: 'monospace' }}>{item.gtin || item.raw}</Typography></TableCell>
+            <TableCell>{item.lot || '—'}</TableCell><TableCell>{item.expirationIso || '—'}
+              {item.serial && <Typography variant="caption" display="block">Serial {item.serial}</Typography>}</TableCell>
             <TableCell><TextField size="small" type="number" value={item.quantity}
-              disabled={item.status === 'posted' || posting} inputProps={{ min: 1 }}
+              disabled={isPosted(item) || posting} inputProps={{ min: 1 }}
               onChange={event => updateItem(item.id, {
                 quantity: Math.max(1, Number(event.target.value) || 1), status: 'queued'
               })} /></TableCell>
-            <TableCell><Chip size="small" color={statusColor(item.status)} label={item.status} /></TableCell>
+            <TableCell><Typography variant="caption" display="block">{item.definition || '—'}</Typography><Chip size="small" color={statusColor(item.status)} label={item.status} /></TableCell>
             <TableCell>{item.message}</TableCell>
             <TableCell>{item.status === 'registration'
               ? <Button size="small" onClick={() => openRegistration(item)}>Register</Button>
-              : item.status !== 'posted' && <Button size="small" color="error"
+              : !isPosted(item) && <Button size="small" color="error"
                 onClick={() => setQueue(current => current.filter(row => row.id !== item.id))}>Remove</Button>}</TableCell>
-          </TableRow>)}</TableBody></Table>{queuePager}
+          </TableRow>)}</TableBody></Table>{filteredPager}
         {!queue.length && <EmptyState>Release scanner memory to begin a batch.</EmptyState>}
       </CardContent></Card>
       <Dialog open={!!registering} onClose={() => setRegistering(null)} fullWidth maxWidth="sm">
@@ -907,9 +955,14 @@ function Inventory({ state, run }) {
   const [category, setCategory] = useState('')
   const [action, setAction] = useState(null)
   const [actionValue, setActionValue] = useState('')
+  const [actionDisposition, setActionDisposition] = useState('QUARANTINED')
+  const [showInactive, setShowInactive] = useState(false)
   const [selected, setSelected] = useState(null)
   const [history, setHistory] = useState([])
   const [historyError, setHistoryError] = useState('')
+  const [correction, setCorrection] = useState(null)
+  const [correctionQuantity, setCorrectionQuantity] = useState('')
+  const [correctionReason, setCorrectionReason] = useState('')
   const openDetails = async line => {
     setSelected(line)
     setHistory([])
@@ -927,7 +980,7 @@ function Inventory({ state, run }) {
   }[type] || type)
   const manufacturers = [...new Set((state.stock || []).map(l => l.manufacturer).filter(Boolean))].sort()
   const categories = [...new Set((state.stock || []).map(l => l.category).filter(Boolean))].sort()
-  const rows = (state.stock || []).filter(l => l.active &&
+  const rows = (state.stock || []).filter(l => (showInactive || l.active) &&
     (!manufacturer || l.manufacturer === manufacturer) && (!category || l.category === category) &&
     (l.name + l.gtin + l.lot).toLowerCase().includes(filter.toLowerCase()))
   const { pageRows: inventoryRows, pager: inventoryPager } = usePagedRows(rows)
@@ -942,6 +995,8 @@ function Inventory({ state, run }) {
     if (type === 'pick') succeeded = await run(() => api.pick({ ...payload, quantity: actionValue }), 'Picked')
     if (type === 'adjust') succeeded = await run(() => api.adjust({ ...payload, quantity: actionValue }), 'Adjusted')
     if (type === 'archive') succeeded = await run(() => api.archive({ ...payload, reason: actionValue }), 'Archived')
+    if (type === 'disposition') succeeded = await run(() => api.disposition({ ...payload,
+      disposition: actionDisposition, reason: actionValue }), 'Disposition updated')
     if (succeeded) setAction(null)
   }
   return (
@@ -950,7 +1005,7 @@ function Inventory({ state, run }) {
       actions={<Button color="warning" variant="outlined" onClick={() => run(() => api.archiveExpired(), 'Expired inventory archived')}>
         Archive expired items</Button>} />
     <Card><CardContent>
-      <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
+      <Stack direction="row" spacing={1} sx={{ mb: 2, flexWrap: 'wrap' }}>
         <TextField size="small" label="Search inventory" value={filter}
           onChange={e => setFilter(e.target.value)} sx={{ width: 340 }} />
         <FormControl size="small" sx={{ minWidth: 180 }}><InputLabel>Manufacturer</InputLabel>
@@ -962,10 +1017,12 @@ function Inventory({ state, run }) {
             <MenuItem value="">All categories</MenuItem>{categories.map(v => <MenuItem key={v} value={v}>{v}</MenuItem>)}
           </Select></FormControl>
         <Chip label={`${rows.length} active stock lines`} />
+        <FormControlLabel control={<Switch checked={showInactive} onChange={e => setShowInactive(e.target.checked)} />}
+          label="Include non-available lots" />
       </Stack>
       <Table size="small">
         <TableHead><TableRow><TableCell>Product</TableCell><TableCell>GTIN</TableCell><TableCell>Lot</TableCell><TableCell>Expiration</TableCell>
-          <TableCell>Qty</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
+          <TableCell>Qty</TableCell><TableCell>Disposition</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
         <TableBody>
           {inventoryRows.map(l => (
             <TableRow hover key={l.itemKey} onClick={() => openDetails(l)}
@@ -975,10 +1032,13 @@ function Inventory({ state, run }) {
               <TableCell>{l.gtin}</TableCell><TableCell>{l.lot || '—'}</TableCell>
               <TableCell><Chip size="small" color={expiryColor(l.expirationIso)} label={l.expirationIso || '—'} /></TableCell>
               <TableCell>{l.quantity}</TableCell>
+              <TableCell><Chip size="small" color={l.disposition === 'AVAILABLE' ? 'success' : 'warning'}
+                label={(l.disposition || (l.active ? 'AVAILABLE' : 'ARCHIVED')).replaceAll('_', ' ')} /></TableCell>
               <TableCell onClick={e => e.stopPropagation()}>
                 <Button size="small" onClick={() => beginAction('pick', l)}>Pick</Button>
                 <Button size="small" onClick={() => beginAction('adjust', l)}>Adjust</Button>
                 <Button size="small" color="error" onClick={() => beginAction('archive', l)}>Archive</Button>
+                <Button size="small" color="warning" onClick={() => beginAction('disposition', l)}>Disposition</Button>
               </TableCell>
             </TableRow>
           ))}
@@ -988,11 +1048,15 @@ function Inventory({ state, run }) {
       {!rows.length && <EmptyState>No active inventory matches this search.</EmptyState>}
     </CardContent></Card>
     <Dialog open={!!action} onClose={() => setAction(null)} fullWidth maxWidth="xs">
-      <DialogTitle>{action?.type === 'pick' ? 'Pick stock' : action?.type === 'adjust' ? 'Adjust count' : 'Archive lot'}</DialogTitle>
+      <DialogTitle>{action?.type === 'pick' ? 'Pick stock' : action?.type === 'adjust' ? 'Adjust count' : action?.type === 'disposition' ? 'Change disposition' : 'Archive lot'}</DialogTitle>
       <DialogContent dividers><Typography variant="body2" sx={{ mb: 2 }}>
         {action?.line.name || action?.line.gtin} · Lot {action?.line.lot || 'not recorded'} · {action?.line.quantity} on hand
-      </Typography><TextField autoFocus fullWidth type={action?.type === 'archive' ? 'text' : 'number'}
-        label={action?.type === 'archive' ? 'Archive reason' : action?.type === 'pick' ? 'Quantity to pick' : 'New quantity'}
+      </Typography>{action?.type === 'disposition' && <FormControl fullWidth sx={{ mb: 2 }}><InputLabel>Disposition</InputLabel>
+        <Select value={actionDisposition} label="Disposition" onChange={e => setActionDisposition(e.target.value)}>
+          {['AVAILABLE','QUARANTINED','RECALLED','EXPIRED','DAMAGED','PENDING_REVIEW','ISSUED_CONSUMED','WASTED','DESTROYED','ARCHIVED'].map(value =>
+            <MenuItem key={value} value={value}>{value.replaceAll('_', ' ')}</MenuItem>)}</Select></FormControl>}
+      <TextField autoFocus fullWidth type={['archive','disposition'].includes(action?.type) ? 'text' : 'number'}
+        label={action?.type === 'archive' ? 'Archive reason' : action?.type === 'disposition' ? 'Required reason' : action?.type === 'pick' ? 'Quantity to pick' : 'New quantity'}
         inputProps={action?.type === 'pick' ? { min: 1, max: action?.line.quantity } : { min: 0 }}
         value={actionValue} onChange={e => setActionValue(e.target.value)} /></DialogContent>
       <DialogActions><Button onClick={() => setAction(null)}>Cancel</Button>
@@ -1023,13 +1087,30 @@ function Inventory({ state, run }) {
               <TableCell>{event.balance}</TableCell>
               <TableCell><Typography variant="body2" fontWeight={600}>{event.actorDisplayName || 'Name not registered'}</Typography>
                 <Typography variant="caption" color="text.secondary">{event.actor || 'Unknown Windows account'}</Typography></TableCell>
-              <TableCell>{event.reason || (event.barcode ? 'Barcode receipt' : '—')}</TableCell>
+              <TableCell>{event.reason || (event.barcode ? 'Barcode receipt' : '—')}
+                {!event.supersedesEventId && <Button size="small" display="block" onClick={() => {
+                  setCorrection(event); setCorrectionQuantity(String(selected.quantity)); setCorrectionReason('')
+                }}>Correct</Button>}</TableCell>
             </TableRow>)}</TableBody>
           </Table>
           {!history.length && !historyError && <EmptyState>Loading lot history…</EmptyState>}
         </DialogContent>
         <DialogActions><Button onClick={() => setSelected(null)}>Close</Button></DialogActions>
       </>}
+    </Dialog>
+    <Dialog open={!!correction} onClose={() => setCorrection(null)} fullWidth maxWidth="xs">
+      <DialogTitle>Correct transaction</DialogTitle><DialogContent dividers><Stack spacing={2}>
+        <Alert severity="warning">The original event remains immutable. This records a superseding balance and links it to event {correction?.eventId}.</Alert>
+        <TextField type="number" label="Correct resulting lot balance" value={correctionQuantity}
+          inputProps={{ min: 0 }} onChange={e => setCorrectionQuantity(e.target.value)} />
+        <TextField label="Required correction reason" value={correctionReason} onChange={e => setCorrectionReason(e.target.value)} />
+      </Stack></DialogContent><DialogActions><Button onClick={() => setCorrection(null)}>Cancel</Button>
+        <Button variant="contained" disabled={!correctionReason.trim()} onClick={async () => {
+          const ok = await run(() => api.correct({ gtin: selected.gtin, lot: selected.lot,
+            expirationIso: selected.expirationIso, quantity: correctionQuantity,
+            eventId: correction.eventId, reason: correctionReason }), 'Correction recorded')
+          if (ok) { setCorrection(null); setSelected(null) }
+        }}>Record correction</Button></DialogActions>
     </Dialog>
     </Stack>
   )
@@ -1205,6 +1286,7 @@ function Management({ state, run, setView }) {
   const [retireReason, setRetireReason] = useState('')
   const reorder = (state.reorder || []).filter(item => item.needsReorder)
   const catalog = state.catalog || []
+  const quality = catalog.filter(item => item.qualityFollowUp)
   const { pageRows: reorderRows, pager: reorderPager } = usePagedRows(reorder)
   const { pageRows: catalogRows, pager: catalogPager } = usePagedRows(catalog)
   const estimated = reorder.reduce((sum, item) => sum + (item.estimatedCost || 0), 0)
@@ -1224,6 +1306,7 @@ function Management({ state, run, setView }) {
         <Card><CardContent><Typography color="text.secondary" variant="body2">Catalog products</Typography>
           <Typography variant="h4">{catalog.length}</Typography></CardContent></Card>
       </Box>
+      {quality.length > 0 && <Alert severity="warning"><b>{quality.length} catalog definition{quality.length === 1 ? '' : 's'} need follow-up.</b> Missing manufacturer, category, or descriptive GUDID data does not block receiving, but should be completed here.</Alert>}
       <Card><CardContent sx={{ p: 0 }}>
         <Box sx={{ p: 2.5 }}><Typography variant="h6">Replenishment plan</Typography>
           <Typography variant="body2" color="text.secondary">PAR values take precedence; other targets use consumption history.</Typography></Box>
@@ -1245,12 +1328,15 @@ function Management({ state, run, setView }) {
         <Box sx={{ p: 2.5 }}><Typography variant="h6">Catalog controls</Typography></Box>
         <Table size="small"><TableHead><TableRow><TableCell>Product</TableCell><TableCell>Manufacturer</TableCell>
           <TableCell>Category</TableCell><TableCell align="right">Unit price</TableCell>
-          <TableCell align="right">PAR</TableCell><TableCell>Source</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
+          <TableCell align="right">PAR</TableCell><TableCell>Definition provenance</TableCell><TableCell>Quality</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
           <TableBody>{catalogRows.map(item => <TableRow key={item.gtin}><TableCell>{item.name}</TableCell>
             <TableCell>{item.manufacturer || '—'}</TableCell><TableCell>{item.category || '—'}</TableCell>
             <TableCell align="right">${(item.unitPrice || 0).toFixed(2)}</TableCell>
             <TableCell align="right">{item.par >= 0 ? item.par : 'Not set'}</TableCell>
-            <TableCell>{item.active === false ? <Chip size="small" label="Retired" /> : item.source || '—'}</TableCell>
+            <TableCell>{item.active === false ? <Chip size="small" label="Retired" /> : <><Chip size="small" label={item.source || '—'} />
+              <Typography variant="caption" display="block">{item.lookupUtc ? `Verified ${new Date(item.lookupUtc).toLocaleDateString()}` : 'No lookup timestamp'}</Typography>
+              <Typography variant="caption" display="block">Approved by {item.approvedByWindowsAccount || 'legacy record'}</Typography></>}</TableCell>
+            <TableCell>{item.qualityFollowUp ? <Chip size="small" color="warning" label="Needs follow-up" /> : <Chip size="small" color="success" label="Complete" />}</TableCell>
             <TableCell>{item.active !== false && <Button size="small" onClick={() => {
               sessionStorage.setItem('medsupply.registrationDraft', JSON.stringify(item)); setView('registration')
             }}>Edit</Button>}{item.active !== false && <Button size="small" color="error" onClick={() => {
@@ -1329,6 +1415,12 @@ function Settings({ state, run }) {
           <FormControlLabel control={<Switch checked={form.gudidEnabled === 'true'}
             onChange={event => set('gudidEnabled', String(event.target.checked))} />}
             label="Use GUDID suggestions for unknown products" />
+          <FormControlLabel control={<Switch checked={form.gudidAutoRegistration === 'true'}
+            onChange={event => set('gudidAutoRegistration', String(event.target.checked))} />}
+            label="Automatically register exact GUDID matches" />
+          <FormControlLabel control={<Switch checked={form.compactMode === 'true'}
+            onChange={event => set('compactMode', String(event.target.checked))} />}
+            label="Compact daily-work layout" />
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1, wordBreak: 'break-all' }}>
             {initial.gudidEndpoint}
           </Typography>
@@ -1343,8 +1435,55 @@ function Settings({ state, run }) {
             'Distribution list saved')}>Save distribution list</Button>
         </CardContent></Card>
       </Box>
+      <Card><CardContent><Typography variant="h6" gutterBottom>Shared history policy</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>This audited policy applies to every workstation. Routine history is capped at 50 entries per lot; immutable events remain authoritative.</Typography>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }}>
+          <TextField size="small" type="number" label="Retention days" defaultValue={state.historyRetentionDays || 730} id="history-retention" />
+          <TextField size="small" type="number" label="Entries per lot" defaultValue={state.historyEntriesPerLot || 50} id="history-entries" inputProps={{ min: 1, max: 50 }} />
+          <Button variant="outlined" onClick={() => run(() => api.sharedHistorySettings({
+            historyRetentionDays: document.getElementById('history-retention').value,
+            historyEntriesPerLot: document.getElementById('history-entries').value
+          }), 'Shared history policy saved')}>Save shared policy</Button>
+        </Stack>
+      </CardContent></Card>
     </Stack>
   )
+}
+
+function IntegrationAdmin({ state, run }) {
+  const integration = state.integration || {}
+  const status = ({ NOT_CONFIGURED: 'Not configured', PUBLISHED_LOCALLY: 'Export generated locally',
+    EXTERNALLY_REPORTED_SUCCESS: 'Processed successfully by external flow', EXTERNAL_STATUS_STALE: 'External status is stale' })[integration.status] || 'Status unavailable'
+  return <Stack spacing={2}><PageHeader title="Integration status"
+    description="Local CSV publication for the externally owned Power Automate and Dataverse workflow. The app has no Dataverse credentials." />
+    <Alert severity={integration.status === 'EXTERNALLY_REPORTED_SUCCESS' ? 'success' : 'info'}>{status}</Alert>
+    <Card><CardContent><Typography variant="h6" gutterBottom>Published projections</Typography>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: 2 }}>
+        {[['Active inventory', integration.activeRows, integration.activePath], ['Inactive inventory', integration.inactiveRows, integration.inactivePath],
+          ['Routine history', integration.historyRows, integration.historyPath]].map(([label, count, path]) =>
+          <Box key={label}><Typography variant="caption" color="text.secondary">{label}</Typography>
+            <Typography variant="h5">{count ?? '—'} rows</Typography><Typography variant="caption" sx={{ wordBreak: 'break-all' }}>{path}</Typography></Box>)}
+      </Box><Divider sx={{ my: 2 }} /><Typography variant="body2">Active checksum: <code>{integration.checksum || 'Unavailable'}</code></Typography>
+      <Typography variant="body2">Newest source event: {integration.maximumEventUtc || 'None'}</Typography>
+      <Button sx={{ mt: 2 }} variant="contained" onClick={() => run(() => api.republish(), 'Projections republished')}>Republish current projection</Button>
+    </CardContent></Card></Stack>
+}
+
+function SessionReconciliation({ state }) {
+  const [summary, setSummary] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => { api.sessionSummary().then(setSummary).catch(e => setError(e.message)) }, [])
+  return <Stack spacing={2}><PageHeader title="End shift" description="Review this Windows-account session before closing the application." />
+    {error && <Alert severity="error">{error}</Alert>}
+    <Card><CardContent>{!summary ? <Typography>Loading session…</Typography> : <>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 2 }}>
+        {[['Received units', summary.receivedUnits], ['Issued units', summary.issuedUnits], ['Adjustments', summary.adjustments],
+          ['Pending writes', summary.pendingWrites], ['Audit errors', summary.auditErrors]].map(([label, value]) =>
+          <Box key={label}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="h4">{value}</Typography></Box>)}
+      </Box><Alert severity={summary.pendingWrites || summary.auditErrors ? 'warning' : 'success'} sx={{ mt: 2 }}>
+        {summary.pendingWrites || summary.auditErrors ? 'Resolve pending writes or audit errors before relying on reconciliation.' : 'Session reconciliation is clear.'}
+      </Alert><Button sx={{ mt: 2 }} variant="outlined" onClick={() => window.print()}>Print reconciliation</Button></>}
+    </CardContent></Card></Stack>
 }
 
 function Registration({ state, run }) {
@@ -1477,15 +1616,24 @@ function Labels({ state }) {
 }
 
 function Diagnostics({ state, run }) {
+  const reliability = state.reliability || {}
   return (
     <Card><CardContent>
       <Typography variant="h6" gutterBottom>Diagnostics</Typography>
       <Typography variant="body2">Shared root: {state.sharedRoot || '(not set)'}</Typography>
       <Typography variant="body2">Events: {state.eventCount} · Pending: {state.pendingCount}</Typography>
+      <Typography variant="body2">Version: {state.applicationVersion || 'unknown'} · Channel: pre-release</Typography>
       <Alert severity={state.inventoryLedgerReady ? 'success' : 'warning'} sx={{ my: 2 }}>
         <b>Dataverse inventory export:</b> {state.inventoryLedgerReady ? 'Ready' : 'Needs attention'}<br />
         <span style={{ overflowWrap: 'anywhere' }}>{state.inventoryLedgerPath || 'Configure the shared folder first.'}</span>
         {state.inventoryLedgerWarning && <><br />{state.inventoryLedgerWarning}</>}
+      </Alert>
+      <Alert severity={reliability.healthy ? 'success' : 'warning'} sx={{ my: 2 }}>
+        <b>Backup and OneDrive health:</b> {reliability.healthy ? 'Local coverage checks passed' : 'Review required'}<br />
+        Events: {reliability.eventDirectoryPresent ? 'covered' : 'missing'} · Users: {reliability.onboardingCovered ? 'covered' : 'missing'} ·
+        Projection: {reliability.projectionCovered ? 'covered' : 'missing'} · Checkpoint: {reliability.checkpointPresent ? 'present' : 'missing'} ·
+        Conflict copies: {reliability.conflictCopies ?? 0}
+        {(reliability.warnings || []).map(warning => <Typography key={warning} variant="body2">{warning}</Typography>)}
       </Alert>
       <Typography variant="body2">GUDID enabled: {String(state.gudidEnabled)}</Typography>
       <Typography variant="body2" color="error" sx={{ whiteSpace: 'pre-wrap' }}>

@@ -16,7 +16,9 @@ public final class Gs1Parser {
     public static Gs1Scan parse(String raw) {
         Gs1Scan scan = new Gs1Scan();
         scan.raw = raw == null ? "" : raw;
-        String s = scan.raw.replace("(", "").replace(")", "");
+        String s = scan.raw.trim();
+        if (s.startsWith("]d2") || s.startsWith("]C1")) s = s.substring(3);
+        s = s.replace("(", "").replace(")", "");
         int i = 0;
         boolean sawUnknown = false;
         while (i + 2 <= s.length()) {

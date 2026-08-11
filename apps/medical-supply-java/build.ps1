@@ -91,6 +91,8 @@ if (-not $jarTool) {
 if (-not $jarTool) { throw "Could not locate the JDK 'jar' tool. Set JAVA_HOME to a JDK, or put 'jar' on PATH." }
 & $jarTool cfm $jar $manifest -C $classes .
 if ($LASTEXITCODE -ne 0) { throw "JAR packaging failed." }
+$jarHash = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant()
+Set-Content -LiteralPath (Join-Path $dist "MedicalSupply-RC.jar.sha256") -Value "$jarHash  MedicalSupply-RC.jar" -Encoding ascii
 Copy-Item -LiteralPath (Join-Path $projectRoot "run-medical-supply.cmd") -Destination $dist
 foreach ($doc in @("README.md", "TESTING.md", "RELEASE_NOTES.md", "END-USER-GUIDE.html", "QUICK-REFERENCE.html", "SOP-TEMPLATE.html", "DATAVERSE-INVENTORY-SYNC.md")) {
     $p = Join-Path $projectRoot $doc

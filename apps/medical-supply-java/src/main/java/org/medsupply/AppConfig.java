@@ -32,6 +32,9 @@ public final class AppConfig {
     public boolean scannerSound = true;
     public boolean scannerAutoSubmit = false;
     public int scannerDefaultQuantity = 1;
+    public boolean gudidAutoRegistration = true;
+    public boolean compactMode = false;
+    public boolean demoMode = false;
     public String activeSessionId = "";
 
     private AppConfig(Path localRoot) { this.localRoot = localRoot; }
@@ -65,6 +68,8 @@ public final class AppConfig {
         config.scannerSound = !"false".equals(Json.str(values, "scannerSound"));
         config.scannerAutoSubmit = "true".equals(Json.str(values, "scannerAutoSubmit"));
         config.scannerDefaultQuantity = intOr(values, "scannerDefaultQuantity", 1, 1, 9999);
+        config.gudidAutoRegistration = !"false".equals(Json.str(values, "gudidAutoRegistration"));
+        config.compactMode = "true".equals(Json.str(values, "compactMode"));
         config.activeSessionId = orDefault(Json.str(values, "activeSessionId"), UUID.randomUUID().toString());
         if (!Files.isRegularFile(file)) config.save();
         return config;
@@ -89,6 +94,8 @@ public final class AppConfig {
         values.put("scannerSound", Boolean.valueOf(scannerSound));
         values.put("scannerAutoSubmit", Boolean.valueOf(scannerAutoSubmit));
         values.put("scannerDefaultQuantity", Integer.valueOf(scannerDefaultQuantity));
+        values.put("gudidAutoRegistration", Boolean.valueOf(gudidAutoRegistration));
+        values.put("compactMode", Boolean.valueOf(compactMode));
         values.put("activeSessionId", activeSessionId);
         Path configRoot = localRoot.resolve("config");
         Files.createDirectories(configRoot);
