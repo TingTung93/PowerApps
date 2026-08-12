@@ -33,6 +33,7 @@ import '@fontsource/roboto/700.css'
 import QRCode from 'qrcode'
 import { api } from './api'
 import { theme } from './theme'
+import { InventoryPractice } from './InventoryPractice'
 
 const DRAWER = 240
 const WALKTHROUGH_STEPS = [
@@ -370,6 +371,11 @@ function HelpCenter({ state, setView, startWalkthrough }) {
       <Button variant="outlined" onClick={() => window.open('END-USER-GUIDE.html', '_blank', 'noopener')}>Open full user guide</Button>
       <Button variant="outlined" onClick={() => window.open('QUICK-REFERENCE.html', '_blank', 'noopener')}>Print quick reference</Button>
     </Stack>
+    <Box>
+      <Typography variant="h5" gutterBottom>Practice workflows</Typography>
+      <Typography color="text.secondary" sx={{ mb: 2 }}>Use synthetic labels to practice important inventory tasks without changing real stock.</Typography>
+      <InventoryPractice openLive={setView} />
+    </Box>
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
       {topics.map(([title, text, target]) => <Card key={title} variant="outlined"><CardContent>
         <Typography variant="h6" gutterBottom>{title}</Typography>
