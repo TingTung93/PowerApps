@@ -1,5 +1,18 @@
 # Release Notes
 
+## 0.8.0-beta.2
+
+- Simplifies daily navigation and consolidates receiving, removing, and count correction into the scanner-led
+  inventory workflow, with persistent plain-language confirmation showing the before and after totals.
+- Adds interactive, ledger-isolated practice for receiving new lots, changing existing lots, two-part UDI labels,
+  inventory counts, batch scanning, and inventory search.
+- Provides scannable synthetic training barcodes `MSDEMO100001` and `LOTTRAIN123`; practice runs entirely in the
+  browser and cannot call inventory, catalog, batch-posting, or ledger APIs.
+- Improves embedded help, the end-user guide, and the full first-run walkthrough with task-focused language for
+  nurses, laboratory staff, and other routine inventory users.
+- Ignores foreign application event files during Medical Supply replay and hardens shared-folder selection against
+  PowerShell progress output, avoiding false reporting failures and invalid-path errors.
+
 ## 0.8.0-beta.1
 
 - Automatically registers exact server-verified GUDID matches in Batch Scanner and preserves rich

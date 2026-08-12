@@ -1,8 +1,19 @@
-# Commercial Tracking 0.3.0-beta.1
+# Commercial Tracking 0.3.0-beta.2
 
-Build date: 2026-08-10
+Build date: 2026-08-12
 Runtime: Java 8 or newer
 Deployment: Portable folder; no installer or elevation
+
+## 0.3.0-beta.2 changes
+
+- Reorganizes navigation around daily tasks and moves settings and troubleshooting out of the routine workflow.
+- Adds an isolated Practice Workflows center for receiving, releasing, finding packages, reviewing daily work,
+  assigning recipients, preparing manifests, creating reports, and handling warnings.
+- Provides the scannable synthetic barcode `CTDEMO100001`; practice choices and scans are checked entirely in
+  the browser and never write package events, manifests, reports, or shared-folder data.
+- Replaces technical labels and scan instructions with plain-language guidance and emphasizes the human operator
+  instead of the workstation in routine activity views.
+- Updates the embedded end-user guide to match the simplified navigation and practice workflow.
 
 ## 0.3.0-beta.1 changes
 
