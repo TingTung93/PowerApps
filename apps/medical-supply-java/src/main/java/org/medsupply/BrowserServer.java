@@ -175,7 +175,7 @@ public final class BrowserServer {
             return message("Shutting down.");
         }
         if (!service.identityRegistered() && !"/api/choose-folder".equals(path))
-            throw new AppService.BadRequest("Complete operator registration before using Medical Supply.");
+            throw new AppService.BadRequest("Enter your name before using Medical Supply.");
         if ("/api/choose-folder".equals(path)) {
             Path selected = folderPicker.choose(config.sharedRoot);
             if (selected == null) {
@@ -184,7 +184,7 @@ public final class BrowserServer {
                 return response;
             }
             service.configure(selected);
-            Map<String, Object> response = message("Shared folder configured.");
+            Map<String, Object> response = message("Shared inventory folder connected.");
             response.put("sharedRoot", config.sharedRoot.toString());
             return response;
         }
@@ -250,7 +250,7 @@ public final class BrowserServer {
         if ("/api/session-summary".equals(path)) return service.sessionSummary();
         if ("/api/report".equals(path)) {
             ManagementReport.Result result = service.writeManagementReport(now);
-            Map<String, Object> response = message("Management report written.");
+            Map<String, Object> response = message("Report created.");
             response.put("htmlFile", result.html.getFileName().toString());
             response.put("csvFile", result.csv.getFileName().toString());
             response.put("pdfFile", result.pdf.getFileName().toString());
@@ -272,7 +272,7 @@ public final class BrowserServer {
             } catch (AppService.BadRequest ex) {
                 send(exchange, 400, message(ex.getMessage()));
             } catch (Exception ex) {
-                send(exchange, 500, message("Operation failed: " + ex.getMessage()));
+                send(exchange, 500, message("Medical Supply could not finish that action. " + ex.getMessage()));
             }
         }
 
@@ -392,11 +392,13 @@ public final class BrowserServer {
 
         private Path chooseWithWindowsShell(Path initialFolder) throws IOException {
             String initial = initialFolder == null ? "" : initialFolder.toAbsolutePath().toString();
-            String script = "[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false);"
+            String script = "$ProgressPreference='SilentlyContinue';"
+                    + "[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false);"
                     + "$shell=New-Object -ComObject Shell.Application;"
                     + "$folder=$shell.BrowseForFolder(0,'Select synchronized OneDrive folder',65,'"
                     + initial.replace("'", "''") + "');"
-                    + "if($folder){[Console]::Out.Write($folder.Self.Path)}";
+                    + "if($folder){$bytes=[Text.Encoding]::UTF8.GetBytes($folder.Self.Path);"
+                    + "[Console]::Out.Write('MEDSUPPLY_PATH_BASE64:'+([Convert]::ToBase64String($bytes)))}";
             String encoded = Base64.getEncoder().encodeToString(
                     script.getBytes(StandardCharsets.UTF_16LE));
             Process process = new ProcessBuilder(
@@ -422,7 +424,7 @@ public final class BrowserServer {
                 Thread.currentThread().interrupt();
                 throw new IOException("Folder selection was interrupted.", ex);
             }
-            return output.length() == 0 ? null : Paths.get(output);
+            return parseWindowsPickerOutput(output);
         }
 
         private Path chooseWithSwing(Path initialFolder) throws IOException {
@@ -451,6 +453,27 @@ public final class BrowserServer {
             }
             if (failure.get() != null) throw new IOException("Folder picker failed.", failure.get());
             return selected.get();
+        }
+    }
+
+    static Path parseWindowsPickerOutput(String output) throws IOException {
+        String marker = "MEDSUPPLY_PATH_BASE64:";
+        int start = output == null ? -1 : output.indexOf(marker);
+        if (start < 0) return null;
+        start += marker.length();
+        int end = start;
+        while (end < output.length()) {
+            char value = output.charAt(end);
+            if (!(value >= 'A' && value <= 'Z') && !(value >= 'a' && value <= 'z')
+                    && !(value >= '0' && value <= '9') && value != '+' && value != '/' && value != '=') break;
+            end++;
+        }
+        if (end == start) throw new IOException("Windows folder picker returned an invalid folder.");
+        try {
+            String selected = new String(Base64.getDecoder().decode(output.substring(start, end)), StandardCharsets.UTF_8);
+            return Paths.get(selected);
+        } catch (RuntimeException ex) {
+            throw new IOException("Windows folder picker returned an invalid folder.", ex);
         }
     }
 }

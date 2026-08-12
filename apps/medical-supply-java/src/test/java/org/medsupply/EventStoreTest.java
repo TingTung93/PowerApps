@@ -80,6 +80,17 @@ public final class EventStoreTest {
         Files.write(corrupt, "not-json".getBytes("UTF-8"));
         EventStore.LoadResult incomplete = b.loadAll();
         check(!incomplete.errors.isEmpty(), "corrupt event marks trail incomplete");
+
+        Path foreign = published.resolveSibling(
+                "20260731T034806413Z_DESKTOP-0B3F75_eaabed32-0fb7-4a36-84fe-d1ad8f97ea52_PACKAGE_RECEIVED.json");
+        Files.write(foreign, new byte[0]);
+        EventStore.LoadResult mixed = b.loadAll();
+        check(mixed.errors.size() == incomplete.errors.size(), "foreign application event is ignored");
+
+        Path damagedMedical = published.resolveSibling(
+                "20260731T034806413Z_DESKTOP-0B3F75_eaabed32-0fb7-4a36-84fe-d1ad8f97ea52_STOCK_RECEIVED.json");
+        Files.write(damagedMedical, new byte[0]);
+        check(b.loadAll().errors.size() > mixed.errors.size(), "damaged Medical Supply event is reported");
         System.out.println("EventStoreTest: PASS");
     }
 

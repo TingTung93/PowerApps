@@ -126,7 +126,7 @@ public final class AppService {
         requireConfigured();
         reload();
         if (!errors.isEmpty() || store.pendingCount() > 0)
-            throw new BadRequest("Report blocked: the audit trail is incomplete or has pending events.");
+            throw new BadRequest("The report is not ready because some inventory changes have not finished saving. Try again shortly or ask for help.");
         return ManagementReport.write(store.getSharedRoot().resolve("reports"),
                 dashboard(now), reorder(now), stock(), now);
     }
@@ -221,7 +221,7 @@ public final class AppService {
         }
         boolean queued = appendEvent(SupplyEvents.distroUpdated(identity(), nowIso(), serialized.toString()));
         reload();
-        return ok("Distribution list saved.", queued);
+        return ok("Email list saved.", queued);
     }
 
     private Map<String, Object> settingsMap() {
@@ -249,20 +249,20 @@ public final class AppService {
     public synchronized Map<String, Object> registerIdentity(String displayName) throws IOException {
         String cleaned = displayName == null ? "" : displayName.trim().replaceAll("\\s+", " ");
         if (cleaned.length() < 2) throw new BadRequest("Enter a name with at least 2 characters.");
-        if (cleaned.length() > 120) throw new BadRequest("Display name must be 120 characters or fewer.");
+        if (cleaned.length() > 120) throw new BadRequest("Your name must be 120 characters or fewer.");
         requireConfigured();
         UserOnboardingLedger.State current = onboarding();
         userLedger.append(config.actor, cleaned, current.displayName.length() == 0 ? false : current.walkthroughComplete);
-        return ok("Windows account registered.");
+        return ok("Your name has been saved for this Windows account.");
     }
 
     public synchronized Map<String, Object> completeWalkthrough(boolean skipped) throws IOException {
         requireConfigured();
         UserOnboardingLedger.State current = onboarding();
         if (current.displayName.length() == 0)
-            throw new BadRequest("Register the signed-in Windows account first.");
+            throw new BadRequest("Enter your name before continuing.");
         userLedger.append(config.actor, current.displayName, true, skipped ? "SKIPPED" : "COMPLETED");
-        return ok(skipped ? "Walkthrough skipped. You can replay it from Help." : "Onboarding completed.");
+        return ok(skipped ? "Walkthrough skipped. You can start it later from Help." : "You're ready to use Medical Supply.");
     }
 
     public synchronized Map<String, Object> updateSettings(Map<String, String> values)
@@ -419,7 +419,7 @@ public final class AppService {
     }
 
     private void requireConfigured() {
-        if (store == null) throw new BadRequest("Select a synchronized folder first.");
+        if (store == null) throw new BadRequest("Choose the shared inventory folder first.");
     }
 
     private static String nowIso() {
@@ -571,18 +571,18 @@ public final class AppService {
         requireCompleteTrail();
         if (quantity <= 0) throw new BadRequest("Quantity must be greater than zero.");
         StockLine line = findStock(gtin, lot, expirationIso);
-        if (line == null || !line.active) throw new BadRequest("This lot is not active inventory.");
+        if (line == null || !line.active) throw new BadRequest("This lot is not currently in stock.");
         if (quantity > line.quantity)
-            throw new BadRequest("Cannot pick " + quantity + "; only " + line.quantity + " on hand.");
+            throw new BadRequest("You entered " + quantity + ", but only " + line.quantity + " are in stock.");
         boolean queued = appendEvent(SupplyEvents.stockPicked(identity(), nowIso(), gtin, lot, expirationIso,
                 quantity, quantity == line.quantity));
         reload();
-        return ok("Picked " + quantity + ".", queued);
+        return ok("Removed " + quantity + " from stock.", queued);
     }
 
     private void requireCompleteTrail() {
         if (!errors.isEmpty() || (store != null && store.pendingCount() > 0))
-            throw new BadRequest("Inventory write blocked: the audit trail is incomplete or has pending events.");
+            throw new BadRequest("This change cannot be saved yet because earlier inventory changes are still being saved. Try again shortly or ask for help.");
     }
 
     private StockLine findStock(String gtin, String lot, String expirationIso) {
@@ -598,7 +598,7 @@ public final class AppService {
         requireCompleteTrail();
         if (absoluteQuantity < 0) throw new BadRequest("Quantity cannot be negative.");
         StockLine line = findStock(gtin, lot, expirationIso);
-        if (line == null || !line.active) throw new BadRequest("This lot is not active inventory.");
+        if (line == null || !line.active) throw new BadRequest("This lot is not currently in stock.");
         boolean queued = appendEvent(SupplyEvents.stockAdjusted(
                 identity(), nowIso(), gtin, lot, expirationIso, absoluteQuantity));
         reload();
@@ -611,13 +611,13 @@ public final class AppService {
         reload();
         requireCompleteTrail();
         StockLine line = findStock(gtin, lot, expirationIso);
-        if (line == null || !line.active) throw new BadRequest("This lot is not active inventory.");
+        if (line == null || !line.active) throw new BadRequest("This lot is not currently in stock.");
         if (reason == null || reason.trim().length() == 0)
             throw new BadRequest("A reason is required.");
         boolean queued = appendEvent(SupplyEvents.stockArchived(
                 identity(), nowIso(), gtin, lot, expirationIso, reason.trim()));
         reload();
-        return ok("Item archived.", queued);
+        return ok("Lot moved out of current inventory.", queued);
     }
 
     public synchronized Map<String, Object> restore(String gtin, String lot,
@@ -626,12 +626,12 @@ public final class AppService {
         reload();
         requireCompleteTrail();
         StockLine line = findStock(gtin, lot, expirationIso);
-        if (line == null) throw new BadRequest("Inventory lot was not found.");
-        if (line.active) throw new BadRequest("Inventory lot is already active.");
+        if (line == null) throw new BadRequest("We could not find that lot.");
+        if (line.active) throw new BadRequest("This lot is already in current inventory.");
         boolean queued = appendEvent(SupplyEvents.stockRestored(identity(), nowIso(), gtin, lot,
                 expirationIso, reason == null ? "" : reason.trim()));
         reload();
-        return ok("Inventory lot restored.", queued);
+        return ok("Lot returned to current inventory.", queued);
     }
 
     public synchronized Map<String, Object> archiveExpired(Instant today) throws IOException {
@@ -654,7 +654,7 @@ public final class AppService {
             // Reflect every durable prefix even when a later event cannot be accepted locally.
             reload();
         }
-        return ok("Archived " + count + " expired inventory lots.", queued);
+        return ok("Moved " + count + " expired lots out of current inventory.", queued);
     }
 
     public synchronized Map<String, Object> retireProduct(String gtin, String reason) throws IOException {
@@ -682,10 +682,10 @@ public final class AppService {
         String normalizedSource = source == null ? "MANUAL" : source.trim().toUpperCase();
         GudidResult verified = null;
         if ("GUDID".equals(normalizedSource)) {
-            if (gudid == null || !config.gudidEnabled) throw new BadRequest("GUDID provenance requires an enabled server lookup.");
+            if (gudid == null || !config.gudidEnabled) throw new BadRequest("The FDA device lookup must be turned on to use FDA information.");
             verified = gudid.lookup(gtin.trim());
             if (verified.lookupFailed || !verified.found)
-                throw new BadRequest("GUDID provenance could not be verified; save as manual or retry lookup.");
+                throw new BadRequest("The FDA information could not be confirmed. Try the lookup again, or enter the product information yourself.");
             boolean edited = !same(name, verified.suggestedName()) || !same(manufacturer, verified.companyName)
                     || !same(category, verified.suggestedCategory());
             if (edited) normalizedSource = "GUDID_WITH_OPERATOR_EDITS";
@@ -695,7 +695,7 @@ public final class AppService {
             throw new BadRequest("Product source is invalid.");
         boolean update = projection.catalog().containsKey(gtin);
         if (update && !projection.catalog().get(gtin).active)
-            throw new BadRequest("This product is retired. RC1 does not permit silent reactivation.");
+            throw new BadRequest("This product is no longer active. Restore it before making changes.");
         SupplyEvent event = update
                 ? SupplyEvents.productUpdated(identity(), nowIso(), gtin, name, manufacturer,
                         category, unitPrice, par, notes, normalizedSource)
@@ -721,18 +721,18 @@ public final class AppService {
         if (!clean.matches("[0-9]{14}")) return outcome("NEEDS_REVIEW", "A valid 14-digit GTIN is required.");
         CatalogProduct existing = projection.catalog().get(clean);
         if (existing != null) return outcome("ALREADY_REGISTERED", "Product is already registered.");
-        if (!config.gudidAutoRegistration) return outcome("NEEDS_REVIEW", "Automatic GUDID registration is disabled.");
-        if (gudid == null || !config.gudidEnabled) return outcome("LOOKUP_UNAVAILABLE", "GUDID lookup is disabled.");
+        if (!config.gudidAutoRegistration) return outcome("NEEDS_REVIEW", "Automatic FDA device registration is turned off.");
+        if (gudid == null || !config.gudidEnabled) return outcome("LOOKUP_UNAVAILABLE", "FDA device lookup is turned off.");
         GudidResult result = gudid.lookup(clean);
         if (result.lookupFailed) return outcome("LOOKUP_UNAVAILABLE", result.error);
-        if (!result.found) return outcome("NEEDS_REVIEW", "No matching GUDID definition was found.");
+        if (!result.found) return outcome("NEEDS_REVIEW", "No matching device was found in the FDA database.");
         SupplyEvent event = SupplyEvents.productRegistered(identity(), nowIso(), clean,
                 result.suggestedName().length() == 0 ? "GTIN " + clean : result.suggestedName(),
                 result.companyName, result.suggestedCategory(), 0.0, -1, "", "GUDID");
         event.payload.put(SupplyEvents.K_LOOKUP_UTC, nowIso());
         event.payload.put(SupplyEvents.K_GUDID_SUGGESTION, gudidJson(result));
         appendEvent(event); reload();
-        Map<String, Object> response = outcome("AUTO_REGISTERED", "Product registered from FDA AccessGUDID.");
+        Map<String, Object> response = outcome("AUTO_REGISTERED", "Product added using information from the FDA device database.");
         response.put("qualityFollowUp", Boolean.valueOf(projection.catalog().get(clean).qualityFollowUp));
         return response;
     }
@@ -741,14 +741,14 @@ public final class AppService {
             String expirationIso, String disposition, String reason) throws IOException {
         requireConfigured(); reload(); requireCompleteTrail();
         StockLine line = findStock(gtin, lot, expirationIso);
-        if (line == null) throw new BadRequest("Inventory lot was not found.");
+        if (line == null) throw new BadRequest("We could not find that lot.");
         String normalized = disposition == null ? "" : disposition.trim().toUpperCase();
         if (!("AVAILABLE".equals(normalized) || "QUARANTINED".equals(normalized)
                 || "RECALLED".equals(normalized) || "EXPIRED".equals(normalized)
                 || "DAMAGED".equals(normalized) || "PENDING_REVIEW".equals(normalized)
                 || "ISSUED_CONSUMED".equals(normalized) || "ARCHIVED".equals(normalized)
                 || "DESTROYED".equals(normalized) || "WASTED".equals(normalized)))
-            throw new BadRequest("Invalid inventory disposition.");
+            throw new BadRequest("Choose what happened to this lot.");
         if (reason == null || reason.trim().length() == 0) throw new BadRequest("A reason is required.");
         boolean queued = appendEvent(SupplyEvents.dispositionChanged(identity(), nowIso(), gtin, lot,
                 expirationIso, normalized, reason.trim()));
@@ -759,16 +759,16 @@ public final class AppService {
             int quantity, String eventId, String reason) throws IOException {
         requireConfigured(); reload(); requireCompleteTrail();
         if (quantity < 0) throw new BadRequest("Quantity cannot be negative.");
-        if (findStock(gtin, lot, expirationIso) == null) throw new BadRequest("Inventory lot was not found.");
+        if (findStock(gtin, lot, expirationIso) == null) throw new BadRequest("We could not find that lot.");
         SupplyEvent original = null;
         for (SupplyEvent candidate : events) if (candidate.eventId.equals(eventId)) original = candidate;
-        if (original == null) throw new BadRequest("The original event was not found.");
+        if (original == null) throw new BadRequest("We could not find the change you want to correct.");
         if (!ItemKey.of(gtin, lot, expirationIso).equals(original.payload(SupplyEvents.K_ITEM_KEY)))
-            throw new BadRequest("The original event belongs to a different lot.");
+            throw new BadRequest("That change belongs to a different lot.");
         if (reason == null || reason.trim().length() == 0) throw new BadRequest("A correction reason is required.");
         boolean queued = appendEvent(SupplyEvents.corrected(identity(), nowIso(), gtin, lot,
                 expirationIso, quantity, eventId, reason.trim()));
-        reload(); return ok("Correction recorded; the original event remains immutable.", queued);
+        reload(); return ok("Correction saved. The original entry is kept for the inventory record.", queued);
     }
 
     public synchronized Map<String, Object> updateSharedHistorySettings(int retentionDays,
@@ -782,8 +782,8 @@ public final class AppService {
 
     public synchronized Map<String, Object> republishProjection() {
         requireConfigured(); reload();
-        if (!errors.isEmpty()) throw new BadRequest("Republish blocked because the audit trail is incomplete.");
-        return ok("Inventory projections republished.");
+        if (!errors.isEmpty()) throw new BadRequest("The inventory files cannot be refreshed because some saved changes could not be read. Ask for help.");
+        return ok("Inventory files refreshed.");
     }
 
     private Map<String, Object> gudidSuggestion(String gtin) {
@@ -931,7 +931,7 @@ public final class AppService {
     private static void delivery(Map<String, Object> response, boolean queued) {
         response.put("queued", Boolean.valueOf(queued));
         if (queued) response.put("message", response.get("message")
-                + " Saved locally and queued for synchronized publication.");
+                + " It is saved on this computer and will update the shared folder when it is available.");
     }
 
     private boolean appendEvent(SupplyEvent event) throws IOException {

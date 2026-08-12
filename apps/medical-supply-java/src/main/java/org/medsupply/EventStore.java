@@ -24,11 +24,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 public final class EventStore {
     private static final DateTimeFormatter FILE_TIME =
             DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmssSSS'Z'").withZone(ZoneOffset.UTC);
+    private static final Pattern NAMED_EVENT = Pattern.compile(
+            ".*_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}_([A-Z][A-Z0-9_]*)\\.json(?:\\.partial)?$");
     private final Path sharedRoot;
     private final Path pendingRoot;
     private final LocalEventIndex index;
@@ -127,6 +131,7 @@ public final class EventStore {
         recoverPartials(eventsRoot, errors);
         try (Stream<Path> paths = Files.walk(eventsRoot)) {
             paths.filter(path -> path.getFileName().toString().endsWith(".json"))
+                    .filter(path -> !isForeignNamedEvent(path))
                     .forEach(path -> {
                         try {
                             if (Files.size(path) > 1024 * 1024) throw new IOException("File exceeds 1 MB");
@@ -164,6 +169,7 @@ public final class EventStore {
     private void recoverPartials(Path eventsRoot, List<String> errors) {
         try (Stream<Path> paths = Files.walk(eventsRoot)) {
             paths.filter(path -> path.getFileName().toString().endsWith(".json.partial"))
+                    .filter(path -> !isForeignNamedEvent(path))
                     .forEach(path -> {
                         try {
                             if (Files.size(path) > 1024 * 1024) throw new IOException("File exceeds 1 MB");
@@ -205,6 +211,21 @@ public final class EventStore {
     }
 
     public void clearIndex() throws IOException { index.clear(); }
+
+    private static boolean isForeignNamedEvent(Path path) {
+        Matcher matcher = NAMED_EVENT.matcher(path.getFileName().toString());
+        return matcher.matches() && !isMedicalSupplyType(matcher.group(1));
+    }
+
+    private static boolean isMedicalSupplyType(String type) {
+        return SupplyEvents.PRODUCT_REGISTERED.equals(type) || SupplyEvents.PRODUCT_UPDATED.equals(type)
+                || SupplyEvents.PRODUCT_RETIRED.equals(type) || SupplyEvents.STOCK_RECEIVED.equals(type)
+                || SupplyEvents.STOCK_PICKED.equals(type) || SupplyEvents.STOCK_ADJUSTED.equals(type)
+                || SupplyEvents.STOCK_ARCHIVED.equals(type) || SupplyEvents.STOCK_VOIDED.equals(type)
+                || SupplyEvents.STOCK_RESTORED.equals(type) || SupplyEvents.DISTRO_UPDATED.equals(type)
+                || SupplyEvents.STOCK_DISPOSITION_CHANGED.equals(type) || SupplyEvents.STOCK_CORRECTED.equals(type)
+                || SupplyEvents.SHARED_CONFIG_UPDATED.equals(type);
+    }
 
     private static void force(Path path) throws IOException {
         try (FileChannel channel = FileChannel.open(path, StandardOpenOption.WRITE)) { channel.force(true); }

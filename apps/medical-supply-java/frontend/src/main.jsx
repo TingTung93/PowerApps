@@ -35,10 +35,16 @@ import { api } from './api'
 import { theme } from './theme'
 
 const DRAWER = 240
-const WALKTHROUGH_SLIDES = [
-  ['Receive and issue safely', 'Use Receive Stock for GS1 labels and Pick / Issue for exact-lot removals. Keep the scan field focused and verify the persistent result banner before moving supplies.'],
-  ['Count and manage inventory', 'Inventory Count reconciles physical stock. Inventory, Archive, and Management provide lot history, expiry status, PAR levels, and reorder guidance.'],
-  ['Protect the audit trail', 'Your detected Windows account and registered operator name identify every action. Never share a Windows login, and resolve Diagnostics warnings before relying on totals or reports.']
+const WALKTHROUGH_STEPS = [
+  { view: 'dashboard', target: 'surface-operations-dashboard', title: 'Start here', text: 'This page shows what is in stock and what may need attention. Use the large buttons to receive supplies, remove supplies, count stock, or find an item.' },
+  { view: 'scan', target: 'surface-scan-inventory', title: 'Scan to change inventory', text: 'Scan the label first. For a new lot, the app will help you receive it. For a lot already in stock, choose Receive more, Remove from stock, or Correct count.' },
+  { view: 'batch', target: 'surface-batch-scanner', title: 'Add several scanned items', text: 'Use this page after scanning several items into the scanner memory. Send the scans to the box, check each line, and fix any line that needs attention. When all lines are ready, select Post.' },
+  { view: 'inventory', target: 'surface-inventory', title: 'Find an item', text: 'Search by product name, barcode number, or lot number. Select an item to see its details and past activity. You can also correct a count or mark a lot as expired, wasted, or otherwise unavailable.' },
+  { view: 'count', target: 'surface-inventory-count', title: 'Count supplies', text: 'Enter the number you physically counted on the shelf. The app will show any difference from its current number. Check each difference carefully before you post the count.' },
+  { view: 'management', target: 'surface-management', title: 'See what needs ordering', text: 'This page shows supplies that may need to be ordered. It also lists the product information used by the app. Use it when planning an order or preparing a report.' },
+  { view: 'integration', target: 'surface-integration-status', title: 'Check that inventory was shared', text: 'This page shows whether the current inventory files are ready for your team’s reporting system. You normally do not need to do anything here. If it says Needs attention, contact the person who supports the app.' },
+  { view: 'session', target: 'surface-end-shift', title: 'Check your work before leaving', text: 'Review the supplies you received, removed, or corrected during your shift. If the page shows work still waiting or an error, do not repeat the task. Ask for help before closing the app.' },
+  { view: 'help', target: 'surface-help-walkthrough', title: 'Help is always available', text: 'Select Help on any page for instructions about that task. This page also has the full user guide, a printable quick reference, and a button to replay this tour.' }
 ]
 
 class AppErrorBoundary extends React.Component {
@@ -51,23 +57,16 @@ class AppErrorBoundary extends React.Component {
     </Alert><Button sx={{ mt: 2 }} variant="contained" onClick={() => window.location.reload()}>Reload application</Button></Box>
   }
 }
-const NAV_GROUPS = [
-  ['Daily work', [
-    ['dashboard', 'Home', <DashboardRounded />], ['scan', 'Receive stock', <QrCodeScannerRounded />],
-    ['issue', 'Pick / issue', <OutputRounded />], ['batch', 'Batch scanner', <PlaylistAddCheckRounded />]
-  ]],
-  ['Inventory', [
-    ['inventory', 'Find inventory', <Inventory2Rounded />], ['count', 'Inventory count', <FactCheckRounded />],
-    ['archive', 'Archive', <RestoreRounded />], ['labels', 'Paper count ledger', <QrCode2Rounded />]
-  ]],
-  ['Management', [
-    ['management', 'Reports & planning', <AssessmentRounded />], ['registration', 'Product registration', <AppRegistrationRounded />],
-    ['integration', 'Integration status', <TroubleshootRounded />], ['session', 'End shift', <FactCheckRounded />]
-  ]],
-  ['Setup & support', [
-    ['help', 'Help & walkthrough', <HelpOutlineRounded />], ['settings', 'Settings', <SettingsRounded />],
-    ['diagnostics', 'Diagnostics', <TroubleshootRounded />]
-  ]]
+const PRIMARY_NAV = [
+  ['dashboard', 'Home', <DashboardRounded />], ['scan', 'Scan inventory', <QrCodeScannerRounded />],
+  ['inventory', 'Find inventory', <Inventory2Rounded />], ['count', 'Count inventory', <FactCheckRounded />],
+  ['batch', 'Batch scanner', <PlaylistAddCheckRounded />], ['help', 'Help', <HelpOutlineRounded />]
+]
+const MORE_NAV = [
+  ['archive', 'Archive', <RestoreRounded />], ['labels', 'Paper count ledger', <QrCode2Rounded />],
+  ['management', 'Reports & planning', <AssessmentRounded />], ['registration', 'Product setup', <AppRegistrationRounded />],
+  ['integration', 'Reporting connection', <TroubleshootRounded />], ['session', 'End shift', <FactCheckRounded />],
+  ['settings', 'Settings', <SettingsRounded />], ['diagnostics', 'Troubleshooting', <TroubleshootRounded />]
 ]
 
 function expiryColor(iso) {
@@ -82,6 +81,7 @@ function expiryColor(iso) {
 function App() {
   const compact = useMediaQuery(theme.breakpoints.down('md'))
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [view, setView] = useState('dashboard')
   const [state, setState] = useState(null)
   const [notices, setNotices] = useState([])
@@ -90,6 +90,7 @@ function App() {
   }, [])
   const [busy, setBusy] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false)
   const busyRef = useRef(false)
 
   const navigate = useCallback(next => {
@@ -108,6 +109,10 @@ function App() {
     return () => clearInterval(id)
   }, [refresh])
 
+  useEffect(() => {
+    if (state?.configured && state.identityRegistered && !state.walkthroughComplete) setWalkthroughOpen(true)
+  }, [state?.configured, state?.identityRegistered, state?.walkthroughComplete])
+
   const run = useCallback(async (fn, ok) => {
     if (busyRef.current) return false
     busyRef.current = true; setBusy(true)
@@ -121,9 +126,8 @@ function App() {
     finally { busyRef.current = false; setBusy(false) }
   }, [refresh, notify])
 
-  if (state?.configured && (!state.identityRegistered || !state.walkthroughComplete))
-    return <ThemeProvider theme={theme}><CssBaseline /><FirstRunOnboarding app="Medical Supply" state={state} refresh={refresh}
-      slides={WALKTHROUGH_SLIDES} /></ThemeProvider>
+  if (state?.configured && !state.identityRegistered)
+    return <ThemeProvider theme={theme}><CssBaseline /><FirstRunOnboarding app="Medical Supply" state={state} refresh={refresh} /></ThemeProvider>
 
   return (
     <ThemeProvider theme={theme}>
@@ -160,15 +164,21 @@ function App() {
       } }}>
         <Toolbar />
         <List sx={{ px: 1, pt: 1 }}>
-          {NAV_GROUPS.map(([group, items]) => <React.Fragment key={group}>
-          <Typography variant="overline" color="text.secondary" sx={{ px: 1.5, pt: 1.5, display: 'block' }}>{group}</Typography>
-          {items.map(([key, label, icon]) => (
+          <Typography variant="overline" color="text.secondary" sx={{ px: 1.5, pt: 1.5, display: 'block' }}>Main</Typography>
+          {PRIMARY_NAV.map(([key, label, icon]) => (
             <ListItemButton key={key} selected={view === key} onClick={() => { navigate(key); if (compact) setDrawerOpen(false) }}
               sx={{ borderRadius: 1.5, mb: .5 }}>
               <ListItemIcon>{icon}</ListItemIcon>
               <ListItemText primary={label} />
             </ListItemButton>
-          ))}</React.Fragment>)}
+          ))}
+          <ListItemButton onClick={() => setMoreOpen(value => !value)} sx={{ borderRadius: 1.5, mt: 1 }}>
+            <ListItemIcon><SettingsRounded /></ListItemIcon><ListItemText primary={moreOpen ? 'Hide more' : 'More'} />
+          </ListItemButton>
+          {moreOpen && MORE_NAV.map(([key, label, icon]) => <ListItemButton key={key} selected={view === key}
+            onClick={() => { navigate(key); if (compact) setDrawerOpen(false) }} sx={{ borderRadius: 1.5, mb: .5, pl: 3 }}>
+            <ListItemIcon>{icon}</ListItemIcon><ListItemText primary={label} />
+          </ListItemButton>)}
         </List>
         <Box sx={{ mt: 'auto', p: 2 }}>
           <Divider sx={{ mb: 2 }} />
@@ -182,10 +192,10 @@ function App() {
         minHeight: '100vh', '@media print': { ml: 0, p: 0, mt: 0 } }}>
         <Box component="fieldset" disabled={busy} sx={{ maxWidth: 1440, mx: 'auto', border: 0, p: 0, m: 0, minWidth: 0 }}>
         {state?.configured && !state.trailComplete && <Alert severity="error" sx={{ mb: 2 }}>
-          Audit trail may be incomplete: {state.unreadableEventCount || 0} load errors and {state.pendingCount || 0} pending events.
-          Reports are blocked until this is resolved. See Diagnostics.
+          Inventory could not be updated. Do not repeat the action. Open Troubleshooting or ask your app support person for help.
+          <details><summary>Show technical details</summary>{state.unreadableEventCount || 0} record(s) could not be read; {state.pendingCount || 0} change(s) are still waiting to be saved.</details>
         </Alert>}
-        {state?.demoMode && <Alert severity="warning" variant="filled" sx={{ mb: 2 }}>DEMONSTRATION MODE — disposable local data; no production events or integration files are used.</Alert>}
+        {state?.demoMode && <Alert severity="warning" variant="filled" sx={{ mb: 2 }}>PRACTICE MODE — changes made here will not affect your team’s real inventory.</Alert>}
         {!state ? <Typography>Loading…</Typography>
           : !state.configured && !['diagnostics', 'settings'].includes(view)
           ? <FolderPrompt run={run} />
@@ -204,7 +214,7 @@ function App() {
               integration: <IntegrationAdmin state={state} run={run} />,
               session: <SessionReconciliation state={state} />,
               diagnostics: <Diagnostics state={state} run={run} />,
-              help: <HelpCenter state={state} setView={navigate} />
+              help: <HelpCenter state={state} setView={navigate} startWalkthrough={() => setWalkthroughOpen(true)} />
             }[view]}
         </Box>
       </Box>
@@ -218,81 +228,96 @@ function App() {
         <Box className="app-chrome" role="status" aria-live="polite" sx={{ position: 'fixed', right: 20, bottom: 20,
           bgcolor: 'background.paper', boxShadow: 3, borderRadius: 2, px: 2, py: 1, zIndex: 1500 }}>Working…</Box></>}
       <GlobalInventorySearch open={searchOpen} onClose={() => setSearchOpen(false)} state={state} navigate={navigate} />
+      <GuidedWalkthrough open={walkthroughOpen} navigate={navigate} onClose={() => setWalkthroughOpen(false)}
+        refresh={refresh} previouslyCompleted={!!state?.walkthroughComplete} />
     </ThemeProvider>
   )
 }
 
-function FirstRunOnboarding({ app, state, refresh, slides }) {
-  const [registered, setRegistered] = useState(state.identityRegistered)
+function FirstRunOnboarding({ app, state, refresh }) {
   const [name, setName] = useState(state.actorDisplayName || '')
-  const [step, setStep] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [accountConfirmed, setAccountConfirmed] = useState(false)
   const register = async () => {
     setBusy(true); setError('')
-    try { await api.registerIdentity({ displayName: name }); setRegistered(true) }
-    catch (e) { setError(e.message) } finally { setBusy(false) }
-  }
-  const finish = async () => {
-    setBusy(true); setError('')
-    try { await api.completeOnboarding({ skipped: step < slides.length - 1 ? 'true' : 'false' }); await refresh() }
+    try { await api.registerIdentity({ displayName: name }); await refresh() }
     catch (e) { setError(e.message) } finally { setBusy(false) }
   }
   return <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'grid', placeItems: 'center', p: 2 }}>
     <Card sx={{ width: '100%', maxWidth: 680 }}><CardContent sx={{ p: { xs: 3, sm: 5 } }}>
       <Typography variant="overline" color="primary">First-time setup</Typography><Typography variant="h4" gutterBottom>Welcome to {app}</Typography>
-      {!registered ? <Stack spacing={2}>
-        <Alert severity="info">Windows account <b>{state.actor}</b> was detected from this signed-in Windows session. Enter the name coworkers should see in audit records. The association is stored in the shared user ledger and is unique to this Windows account.</Alert>
+      <Stack spacing={2}>
+        <Alert severity="info">You are signed in to Windows as <b>{state.actor}</b>. Enter your name below. Your name will appear beside the work you do in this app.</Alert>
         <Box sx={{ p: 2, bgcolor: 'action.hover', borderRadius: 1 }}>
           <Typography variant="caption" color="text.secondary">Shared data location</Typography>
           <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{state.sharedRoot}</Typography>
         </Box>
         <TextField autoFocus required label="Your name" value={name} inputProps={{ maxLength: 120 }} onChange={e => setName(e.target.value)}
-          helperText="Example: Jordan Smith. The Windows account remains the durable audit identity." />
+          helperText="Example: Jordan Smith. Use the name your coworkers know you by." />
         <FormControlLabel control={<Checkbox checked={accountConfirmed} onChange={e => setAccountConfirmed(e.target.checked)} />}
           label="I confirm this is my Windows account and I will not share this login." />
         {error && <Alert severity="error">{error}</Alert>}
         <Button size="large" variant="contained" disabled={busy || name.trim().length < 2 || !accountConfirmed} onClick={register}>Save name and continue</Button>
-      </Stack> : <Stack spacing={3}>
-        <Box><LinearProgress variant="determinate" value={((step + 1) / slides.length) * 100} sx={{ mb: 2 }} />
-          <Chip label={`Step ${step + 1} of ${slides.length}`} size="small" color="primary" /><Typography variant="h5" sx={{ mt: 2 }}>{slides[step][0]}</Typography>
-          <Typography color="text.secondary" sx={{ mt: 1, fontSize: '1.05rem' }}>{slides[step][1]}</Typography></Box>
-        {step === slides.length - 1 && <Alert severity="success">
-          Ready to start as <b>{name}</b> ({state.actor}) using <span style={{ overflowWrap: 'anywhere' }}>{state.sharedRoot}</span>.
-        </Alert>}
-        {error && <Alert severity="error">{error}</Alert>}
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="space-between">
-          <Button disabled={busy} onClick={finish}>Skip walkthrough</Button><Stack direction="row" spacing={1}>
-            {step > 0 && <Button disabled={busy} onClick={() => setStep(step - 1)}>Back</Button>}
-            {step < slides.length - 1 ? <Button variant="contained" onClick={() => setStep(step + 1)}>Next</Button>
-              : <Button variant="contained" disabled={busy} onClick={finish}>Start using {app}</Button>}
-          </Stack>
-        </Stack>
-      </Stack>}
+      </Stack>
     </CardContent></Card>
   </Box>
 }
 
-function WalkthroughDialog({ open, onClose }) {
+function GuidedWalkthrough({ open, onClose, navigate, refresh, previouslyCompleted }) {
   const [step, setStep] = useState(0)
+  const [target, setTarget] = useState(null)
+  const [busy, setBusy] = useState(false)
   useEffect(() => { if (open) setStep(0) }, [open])
-  return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="walkthrough-title">
-    <DialogTitle id="walkthrough-title">Medical Supply walkthrough</DialogTitle>
-    <DialogContent>
-      <LinearProgress variant="determinate" value={((step + 1) / WALKTHROUGH_SLIDES.length) * 100} sx={{ mb: 2 }} />
-      <Chip label={`Step ${step + 1} of ${WALKTHROUGH_SLIDES.length}`} size="small" color="primary" />
-      <Typography variant="h5" sx={{ mt: 2 }}>{WALKTHROUGH_SLIDES[step][0]}</Typography>
-      <Typography color="text.secondary" sx={{ mt: 1 }}>{WALKTHROUGH_SLIDES[step][1]}</Typography>
-    </DialogContent>
-    <DialogActions>
-      <Button onClick={onClose}>Close</Button>
-      {step > 0 && <Button onClick={() => setStep(step - 1)}>Back</Button>}
-      {step < WALKTHROUGH_SLIDES.length - 1
-        ? <Button variant="contained" onClick={() => setStep(step + 1)}>Next</Button>
-        : <Button variant="contained" onClick={onClose}>Done</Button>}
-    </DialogActions>
-  </Dialog>
+  useEffect(() => {
+    if (!open) return
+    setTarget(null)
+    navigate(WALKTHROUGH_STEPS[step].view)
+    const locate = () => {
+      const element = document.querySelector(`[data-tour="${WALKTHROUGH_STEPS[step].target}"]`)
+      if (element) { element.scrollIntoView({ block: 'center' }); setTarget(element) }
+    }
+    const id = window.setTimeout(locate, 150)
+    window.addEventListener('resize', locate)
+    return () => { window.clearTimeout(id); window.removeEventListener('resize', locate) }
+  }, [open, step, navigate])
+  if (!open) return null
+  const rect = target?.getBoundingClientRect()
+  const complete = async skipped => {
+    setBusy(true)
+    try {
+      if (!previouslyCompleted) { await api.completeOnboarding({ skipped: String(skipped) }); await refresh() }
+      onClose()
+    }
+    finally { setBusy(false) }
+  }
+  const last = step === WALKTHROUGH_STEPS.length - 1
+  return <>
+    {!rect && <Box aria-hidden="true" sx={{ position: 'fixed', inset: 0, bgcolor: 'rgba(15,23,42,.62)', zIndex: 1600, pointerEvents: 'none' }} />}
+    {rect && <>
+      <Box aria-hidden="true" sx={{ position: 'fixed', left: 0, right: 0, top: 0, height: Math.max(0, rect.top - 6), bgcolor: 'rgba(15,23,42,.62)', zIndex: 1600, pointerEvents: 'none' }} />
+      <Box aria-hidden="true" sx={{ position: 'fixed', left: 0, right: 0, top: rect.bottom + 6, bottom: 0, bgcolor: 'rgba(15,23,42,.62)', zIndex: 1600, pointerEvents: 'none' }} />
+      <Box aria-hidden="true" sx={{ position: 'fixed', left: 0, top: Math.max(0, rect.top - 6), width: Math.max(0, rect.left - 6), height: rect.height + 12, bgcolor: 'rgba(15,23,42,.62)', zIndex: 1600, pointerEvents: 'none' }} />
+      <Box aria-hidden="true" sx={{ position: 'fixed', left: rect.right + 6, right: 0, top: Math.max(0, rect.top - 6), height: rect.height + 12, bgcolor: 'rgba(15,23,42,.62)', zIndex: 1600, pointerEvents: 'none' }} />
+      <Box aria-hidden="true" sx={{ position: 'fixed', left: Math.max(4, rect.left - 6), top: Math.max(4, rect.top - 6), width: Math.min(window.innerWidth - 8, rect.width + 12), height: rect.height + 12, border: '3px solid', borderColor: 'secondary.main', borderRadius: 2, zIndex: 1601, pointerEvents: 'none' }} />
+    </>}
+    <Card role="dialog" aria-modal="true" aria-labelledby="guided-tour-title" sx={{ position: 'fixed', zIndex: 1602,
+      width: { xs: 'calc(100% - 24px)', sm: 440 }, left: { xs: 12, sm: 'auto' }, right: { sm: 24 }, bottom: 24, borderColor: 'secondary.main', boxShadow: 12 }}>
+      <CardContent>
+        <LinearProgress variant="determinate" value={((step + 1) / WALKTHROUGH_STEPS.length) * 100} sx={{ mb: 2 }} />
+        <Chip label={`${step + 1} of ${WALKTHROUGH_STEPS.length}`} size="small" color="secondary" />
+        <Typography id="guided-tour-title" variant="h5" sx={{ mt: 1.5 }}>{WALKTHROUGH_STEPS[step].title}</Typography>
+        <Typography color="text.secondary" sx={{ mt: 1 }}>{WALKTHROUGH_STEPS[step].text}</Typography>
+        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1.5 }}>This tour will not add, remove, or change any supplies.</Typography>
+        <Stack direction="row" spacing={1} justifyContent="space-between" sx={{ mt: 2 }}>
+          <Button disabled={busy} onClick={() => complete(true)}>Skip tour</Button>
+          <Stack direction="row" spacing={1}>{step > 0 && <Button disabled={busy} onClick={() => setStep(step - 1)}>Back</Button>}
+            {!last ? <Button variant="contained" onClick={() => setStep(step + 1)}>Next</Button>
+              : <Button variant="contained" disabled={busy} onClick={() => complete(false)}>Finish tour</Button>}</Stack>
+        </Stack>
+      </CardContent>
+    </Card>
+  </>
 }
 
 function GlobalInventorySearch({ open, onClose, state, navigate }) {
@@ -303,21 +328,21 @@ function GlobalInventorySearch({ open, onClose, state, navigate }) {
     `${row.name} ${row.gtin} ${row.lot} ${row.manufacturer} ${row.category}`.toLowerCase().includes(normalized)).slice(0, 12)
   const go = (target, row) => {
     if (row) sessionStorage.setItem('medsupply.inventorySearch', row.gtin || row.name || '')
-    if (target === 'issue' && row) sessionStorage.setItem('medsupply.issueItemKey', row.itemKey)
+    if (target === 'scan' && row) sessionStorage.setItem('medsupply.scanItemKey', row.itemKey)
     onClose(); navigate(target)
   }
   return <Dialog open={open} onClose={onClose} fullWidth maxWidth="md" aria-labelledby="global-search-title">
     <DialogTitle id="global-search-title">Find inventory</DialogTitle><DialogContent dividers>
-      <TextField autoFocus fullWidth label="Product, GTIN, lot, manufacturer, or category" value={query}
+      <TextField autoFocus fullWidth label="Product, barcode number (GTIN), lot, maker, or category" value={query}
         onChange={e => setQuery(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded /></InputAdornment> }} />
       {normalized.length < 2 ? <EmptyState>Enter at least two characters to search all inventory.</EmptyState>
-        : !results.length ? <EmptyState>No inventory matches “{query}”. Check the identifier or register a new product.</EmptyState>
+        : !results.length ? <EmptyState>No inventory matches “{query}”. Check the name or number, or add the product first.</EmptyState>
         : <List>{results.map(row => <ListItemButton key={row.itemKey} divider>
           <ListItemText primary={row.name || 'Unregistered product'}
             secondary={`GTIN ${row.gtin} · Lot ${row.lot || '—'} · ${row.quantity} on hand${row.active ? '' : ' · archived'}`} />
           <Stack direction="row" spacing={1}>
             <Button size="small" onClick={() => go('inventory', row)}>View</Button>
-            {row.active && row.quantity > 0 && <Button size="small" variant="outlined" onClick={() => go('issue', row)}>Issue</Button>}
+            {row.active && <Button size="small" variant="outlined" onClick={() => go('scan', row)}>Change stock</Button>}
           </Stack>
         </ListItemButton>)}</List>}
     </DialogContent><DialogActions><Button onClick={onClose}>Close</Button>
@@ -325,25 +350,23 @@ function GlobalInventorySearch({ open, onClose, state, navigate }) {
   </Dialog>
 }
 
-function HelpCenter({ state, setView }) {
-  const [walkthroughOpen, setWalkthroughOpen] = useState(false)
+function HelpCenter({ state, setView, startWalkthrough }) {
   const topics = [
-    ['Receive stock', 'Scan a GS1 label, confirm product, lot, expiry, quantity, and location, then wait for the accepted result.', 'scan'],
-    ['Pick / issue', 'Select the exact lot and quantity. Stop on expired, recalled, quarantined, or insufficient-stock warnings.', 'issue'],
-    ['Count inventory', 'Use Inventory Count for physical reconciliation. Record discrepancies through the app; never edit ledger files.', 'count'],
-    ['Troubleshoot', 'If totals or reports look wrong, stop affected work and review pending or unreadable records in Diagnostics.', 'diagnostics']
+    ['Scan inventory', 'Scan the item label first. A new lot can be received. For a lot already in stock, choose whether you received more, removed some, or counted a different total.', 'scan'],
+    ['Count inventory', 'Enter the number you actually counted. Check every difference before saving. Do not change the inventory files yourself.', 'count'],
+    ['Get help with a problem', 'If the numbers look wrong or the app shows an error, stop and open Diagnostics. Share what you see there with the person who supports the app.', 'diagnostics']
   ]
   return <Stack spacing={3}>
-    <Box>
+    <Box data-tour="surface-help-walkthrough">
       <Typography variant="h4" gutterBottom>Help & walkthrough</Typography>
       <Typography color="text.secondary">Quick guidance is available here without leaving the application.</Typography>
     </Box>
     <Alert severity="info" icon={<AccountCircleRounded />}>
-      Signed in as <b>{state.actorDisplayName}</b> ({state.actor}). Actions are attributed to this Windows account.
+      You are signed in as <b>{state.actorDisplayName}</b> ({state.actor}). The app records your name with the work you do.
       If this is not you, close the app and sign in to Windows with your own account.
     </Alert>
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-      <Button variant="contained" startIcon={<HelpOutlineRounded />} onClick={() => setWalkthroughOpen(true)}>Replay walkthrough</Button>
+      <Button variant="contained" startIcon={<HelpOutlineRounded />} onClick={startWalkthrough}>Replay walkthrough</Button>
       <Button variant="outlined" onClick={() => window.open('END-USER-GUIDE.html', '_blank', 'noopener')}>Open full user guide</Button>
       <Button variant="outlined" onClick={() => window.open('QUICK-REFERENCE.html', '_blank', 'noopener')}>Print quick reference</Button>
     </Stack>
@@ -354,8 +377,7 @@ function HelpCenter({ state, setView }) {
         <Button onClick={() => setView(target)}>Go to {title}</Button>
       </CardContent></Card>)}
     </Box>
-    <Alert severity="warning"><b>A scanner beep is not proof of a transaction.</b> Always confirm the application result before moving or issuing stock. Local policy, product labeling, and clinical judgment remain controlling.</Alert>
-    <WalkthroughDialog open={walkthroughOpen} onClose={() => setWalkthroughOpen(false)} />
+    <Alert severity="warning"><b>A scanner beep only means the label was read.</b> Before moving or giving out stock, wait for the app to say the item was received or issued. Always follow your workplace procedures and the product label.</Alert>
   </Stack>
 }
 
@@ -390,9 +412,9 @@ function FolderPrompt({ run }) {
   }, 'Folder set')
   return (
     <Card><CardContent>
-      <Typography variant="h6" gutterBottom>Synchronized folder</Typography>
+      <Typography variant="h6" gutterBottom>Choose your team’s inventory folder</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Choose the local OneDrive-synchronized folder used by your team.
+        Choose the OneDrive folder your team uses for Medical Supply. The app will keep its inventory files there automatically.
       </Typography>
       <Button variant="contained" onClick={chooseFolder}>Choose folder…</Button>
     </CardContent></Card>
@@ -400,22 +422,23 @@ function FolderPrompt({ run }) {
 }
 
 const CONTEXT_HELP = {
-  'Operations dashboard': ['Start with a daily-work button. Review Attention before ending the shift.', 'Counts and warnings refresh from the shared event ledger every 15 seconds.'],
-  'Receive stock': ['Scan one label at a time and verify product, lot, expiry, and quantity.', 'Wait for the green RECEIVED result; the scanner beep alone does not mean inventory changed.'],
-  'Pick / issue': ['Scan the exact lot being removed and verify expiry and available quantity.', 'A red NOT ISSUED result means nothing was removed. Keep the item in place and resolve the message.'],
-  'Batch scanner': ['Release scanner memory into the capture box, review every line, then post once.', 'Registration and error lines remain in the queue so successful lines do not need rescanning.'],
-  'Inventory': ['Search by product, GTIN, or lot. Select a row to inspect its complete lot history.', 'Archive preserves history; it does not delete the original stock events.'],
-  'Inventory count': ['Enter the physical quantity—not the difference—in bulk count fields.', 'Review every highlighted variance before posting adjustments.'],
-  'Product registration': ['Copy identity details from the physical label and verify GUDID suggestions.', 'GTINs retain leading zeroes and should never be entered as numbers.'],
-  'Diagnostics': ['Use this screen when totals, exports, or synchronization appear wrong.', 'Stop affected stock work if the audit trail is incomplete or events remain pending.']
+  'Operations dashboard': ['Choose the job you need from the large buttons.', 'Check the Attention section before you finish your shift.'],
+  'Scan inventory': ['Scan one label at a time, then choose what changed.', 'Check the product and lot before confirming. A scanner beep by itself does not mean inventory changed.'],
+  'Pick / issue': ['Scan the label on the exact item you are taking. Check the lot, expiration date, and amount.', 'A red NOT ISSUED message means nothing was removed. Leave the item in place and follow the message.'],
+  'Batch scanner': ['Send the saved scans from your scanner into the large box, then check every line.', 'Fix the lines that need attention. When all lines are ready, post the batch once.'],
+  'Inventory': ['Search by product name, barcode number, or lot number. Select a row to see its details and past activity.', 'Archiving removes a lot from current stock but keeps its history.'],
+  'Inventory count': ['Enter the number you physically counted, not the difference.', 'Check every highlighted difference before saving the count.'],
+  'Product registration': ['Copy the product information carefully from the package label.', 'Keep all leading zeroes in the barcode number.'],
+  'Diagnostics': ['Use this page when inventory numbers, reports, or sharing do not look right.', 'Stop the affected work if the page shows an error. Ask the person who supports the app for help.']
 }
 
 function PageHeader({ title, description, actions }) {
   const [helpOpen, setHelpOpen] = useState(false)
-  const help = CONTEXT_HELP[title] || ['Use the controls on this screen according to your local SOP.', 'Open Help & walkthrough for the complete workflow guide.']
+  const help = CONTEXT_HELP[title] || ['Use this screen by following your workplace procedure.', 'Open Help & walkthrough for step-by-step instructions.']
   return (
     <>
-    <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between"
+    <Stack data-tour={`surface-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`}
+      direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between"
       alignItems={{ sm: 'center' }} spacing={2} sx={{ mb: 3 }}>
       <Box>
         <Typography variant="h5">{title}</Typography>
@@ -427,7 +450,7 @@ function PageHeader({ title, description, actions }) {
     <Dialog open={helpOpen} onClose={() => setHelpOpen(false)} fullWidth maxWidth="sm">
       <DialogTitle>{title} help</DialogTitle><DialogContent dividers><Stack spacing={2}>
         {help.map(item => <Alert key={item} severity="info">{item}</Alert>)}
-        <Typography variant="body2" color="text.secondary">Local procedures, product labeling, and clinical judgment remain controlling.</Typography>
+        <Typography variant="body2" color="text.secondary">Always follow your workplace procedures and the instructions on the product label.</Typography>
       </Stack></DialogContent><DialogActions><Button onClick={() => setHelpOpen(false)}>Close</Button></DialogActions>
     </Dialog></>
   )
@@ -441,7 +464,7 @@ function EmptyState({ children }) {
 function Dashboard({ state, run, setView }) {
   const d = state.dashboard || {}
   const tiles = [
-    ['Active SKUs', d.distinctSkus, 'primary.main'],
+    ['Products in stock', d.distinctSkus, 'primary.main'],
     ['On-hand value', `$${(d.onHandValue || 0).toFixed(2)}`, 'secondary.main'],
     ['Total units', d.totalUnits, 'text.primary'],
     ['Expired', d.expired, 'error.main'],
@@ -452,14 +475,13 @@ function Dashboard({ state, run, setView }) {
   return (
     <Stack spacing={2}>
       <PageHeader title="Operations dashboard"
-        description="A live view of inventory health, readiness, and action items."
+        description="See what is in stock and what needs your attention."
         actions={<Button startIcon={<DownloadRounded />} variant="outlined"
           onClick={() => run(() => api.report(), 'Management report exported')}>Export report</Button>} />
       <Card variant="outlined"><CardContent>
         <Typography variant="h6" gutterBottom>What do you need to do?</Typography>
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 1.5 }}>
-          <Button size="large" variant="contained" startIcon={<QrCodeScannerRounded />} onClick={() => setView('scan')}>Receive</Button>
-          <Button size="large" variant="contained" startIcon={<OutputRounded />} onClick={() => setView('issue')}>Pick / issue</Button>
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 1.5 }}>
+          <Button size="large" variant="contained" startIcon={<QrCodeScannerRounded />} onClick={() => setView('scan')}>Scan inventory</Button>
           <Button size="large" variant="outlined" startIcon={<FactCheckRounded />} onClick={() => setView('count')}>Count</Button>
           <Button size="large" variant="outlined" startIcon={<SearchRounded />} onClick={() => setView('inventory')}>Find an item</Button>
         </Box>
@@ -467,11 +489,11 @@ function Dashboard({ state, run, setView }) {
       <Card variant="outlined"><CardContent>
         <Typography variant="h6" gutterBottom>Attention</Typography>
         <Stack spacing={1}>
-          {!state.trailComplete && <Alert severity="error">Audit trail incomplete. Stop affected work and open Diagnostics.</Alert>}
-          {(state.pendingCount || 0) > 0 && <Alert severity="warning">{state.pendingCount} event(s) are waiting to synchronize.</Alert>}
-          {!state.inventoryLedgerReady && <Alert severity="warning">Dataverse inventory export needs attention. Open Diagnostics.</Alert>}
+          {!state.trailComplete && <Alert severity="error">Some inventory activity could not be checked. Stop the affected work and open Troubleshooting.</Alert>}
+          {(state.pendingCount || 0) > 0 && <Alert severity="warning">{state.pendingCount} change(s) are still waiting to be saved to the shared folder.</Alert>}
+          {!state.inventoryLedgerReady && <Alert severity="warning">The current inventory file is not ready to share. Open Troubleshooting.</Alert>}
           {state.trailComplete && !(state.pendingCount || 0) && state.inventoryLedgerReady &&
-            <Alert severity="success">No synchronization or audit issues require action.</Alert>}
+            <Alert severity="success">Inventory is saved and ready to share.</Alert>}
         </Stack>
       </CardContent></Card>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
@@ -488,7 +510,7 @@ function Dashboard({ state, run, setView }) {
       <Card><CardContent sx={{ p: 0 }}>
         <Box sx={{ px: 2.5, py: 2 }}>
           <Typography variant="h6">Priority replenishment</Typography>
-          <Typography variant="body2" color="text.secondary">Items currently below PAR or calculated reorder point.</Typography>
+          <Typography variant="body2" color="text.secondary">Items below the preferred stock level or likely to run low.</Typography>
         </Box>
         <Table size="small">
           <TableHead><TableRow><TableCell>Product</TableCell><TableCell>On hand</TableCell>
@@ -506,7 +528,7 @@ function Dashboard({ state, run, setView }) {
       <Card><CardContent>
         <Typography variant="h6" gutterBottom>Quick actions</Typography>
         <Stack spacing={1}>
-          <Button variant="contained" onClick={() => setView('scan')}>Receive stock</Button>
+          <Button variant="contained" onClick={() => setView('scan')}>Scan inventory</Button>
           <Button variant="outlined" onClick={() => setView('count')}>Start inventory count</Button>
           <Button variant="outlined" onClick={() => setView('registration')}>Register product</Button>
           <Button variant="text" onClick={() => setView('management')}>Open management workspace</Button>
@@ -522,7 +544,7 @@ function Dashboard({ state, run, setView }) {
 
 function Scan({ state, refresh, setToast }) {
   const scanner = state.settings || {}
-  const [mode, setMode] = useState(() => sessionStorage.getItem('medsupply.receiveMode') || 'rapid')
+  const [optionsOpen, setOptionsOpen] = useState(false)
   const [separate, setSeparate] = useState(false)
   const [smartStacked, setSmartStacked] = useState(true)
   const [capture, setCapture] = useState('')
@@ -531,6 +553,9 @@ function Scan({ state, refresh, setToast }) {
   const [qty, setQty] = useState(String(scanner.scannerDefaultQuantity || 1))
   const [preview, setPreview] = useState(null)
   const [metadata, setMetadata] = useState({ name: '', manufacturer: '', category: '' })
+  const [stockAction, setStockAction] = useState('')
+  const [fdaConfirmed, setFdaConfirmed] = useState(null)
+  const [savedResult, setSavedResult] = useState(null)
   const [status, setStatus] = useState({ severity: 'info', text: 'Ready to scan' })
   const [busy, setBusy] = useState(false)
   const [recent, setRecent] = useState(() => {
@@ -539,7 +564,6 @@ function Scan({ state, refresh, setToast }) {
   const scannerRef = useRef(null)
   useUnsavedGuard(!!capture.trim() || !!primary || !!preview)
 
-  useEffect(() => { sessionStorage.setItem('medsupply.receiveMode', mode) }, [mode])
   useEffect(() => { sessionStorage.setItem('medsupply.recentReceipts', JSON.stringify(recent)) }, [recent])
   const focusScanner = () => window.setTimeout(() => scannerRef.current?.focus(), 0)
   const tone = success => {
@@ -553,9 +577,26 @@ function Scan({ state, refresh, setToast }) {
   const reset = () => {
     api.assembleUdi({ sessionKey: 'receive', cancel: 'true' }).catch(() => {})
     setCapture(''); setPrimary(''); setCombined(''); setPreview(null)
-    setMetadata({ name: '', manufacturer: '', category: '' })
+    setMetadata({ name: '', manufacturer: '', category: '' }); setStockAction(''); setFdaConfirmed(null)
     setQty(String(scanner.scannerDefaultQuantity || 1)); focusScanner()
   }
+  const activeLine = preview && (state.stock || []).find(line => line.active && line.gtin === preview.gtin
+    && (line.lot || '') === (preview.lot || '') && (line.expirationIso || '') === (preview.expirationIso || ''))
+  const inactiveLine = preview && !activeLine && (state.stock || []).find(line => !line.active && line.gtin === preview.gtin
+    && (line.lot || '') === (preview.lot || '') && (line.expirationIso || '') === (preview.expirationIso || ''))
+  const showStockLine = (line, barcode = '') => {
+    setCombined(barcode); setPreview({ gtin: line.gtin, lot: line.lot || '', expirationIso: line.expirationIso || '',
+      registered: true, catalog: { name: line.name, manufacturer: line.manufacturer, category: line.category }, gudid: {} })
+    setMetadata({ name: line.name || '', manufacturer: line.manufacturer || '', category: line.category || '' })
+    setStatus({ severity: 'info', text: `${line.name || line.gtin} · Lot ${line.lot || 'not recorded'} · ${line.quantity} in stock` })
+  }
+  useEffect(() => {
+    const key = sessionStorage.getItem('medsupply.scanItemKey')
+    if (!key) return
+    sessionStorage.removeItem('medsupply.scanItemKey')
+    const line = (state.stock || []).find(row => row.itemKey === key)
+    if (line) showStockLine(line, line.barcode || '')
+  }, [])
   const post = async (result, barcode, details = metadata) => {
     if (!result.registered) {
       if (!details.name.trim()) throw new Error('Enter a product name before receiving this new item.')
@@ -564,12 +605,42 @@ function Scan({ state, refresh, setToast }) {
     }
     await api.receive({ raw: barcode, quantity: qty, force: 'true' })
     const name = details.name || result.catalog?.name || result.gtin
-    const entry = { id: Date.now(), name, qty: Number(qty), lot: result.lot || '—', time: new Date().toLocaleTimeString() }
+    const entry = { id: Date.now(), action: 'Received', name, qty: Number(qty), lot: result.lot || '—', time: new Date().toLocaleTimeString() }
     setRecent(rows => [entry, ...rows].slice(0, 8))
+    setSavedResult({ action: 'Received', product: name, lot: result.lot || 'Not recorded', before: 0,
+      change: `+${Number(qty)}`, after: Number(qty), user: state.actorDisplayName || state.actor, time: new Date().toLocaleTimeString() })
     setStatus({ severity: 'success', text: `RECEIVED ${qty} — ${name} · Lot ${result.lot || 'not recorded'} · Expires ${result.expirationIso || 'not recorded'}` }); tone(true)
     await refresh(); reset()
   }
+  const changeExistingStock = async () => {
+    if (!activeLine || !stockAction) return
+    const amount = Number(qty)
+    setBusy(true)
+    try {
+      if (stockAction === 'receive') {
+        await api.receive({ raw: combined || activeLine.barcode, quantity: qty, force: 'true' })
+        setStatus({ severity: 'success', text: `RECEIVED ${qty} — ${activeLine.name || activeLine.gtin} · ${activeLine.quantity + amount} now in stock` })
+      } else if (stockAction === 'remove') {
+        await api.pick({ gtin: activeLine.gtin, lot: activeLine.lot || '', expirationIso: activeLine.expirationIso || '', quantity: qty })
+        setStatus({ severity: 'success', text: `REMOVED ${qty} — ${activeLine.name || activeLine.gtin} · ${activeLine.quantity - amount} left in stock` })
+      } else {
+        await api.adjust({ gtin: activeLine.gtin, lot: activeLine.lot || '', expirationIso: activeLine.expirationIso || '', quantity: qty })
+        setStatus({ severity: 'success', text: `COUNT CORRECTED — ${activeLine.name || activeLine.gtin} · ${amount} now in stock` })
+      }
+      setRecent(rows => [{ id: Date.now(), action: stockAction === 'receive' ? 'Received' : stockAction === 'remove' ? 'Removed' : 'Count corrected',
+        name: activeLine.name || activeLine.gtin, qty: amount, lot: activeLine.lot || '—', time: new Date().toLocaleTimeString() }, ...rows].slice(0, 8))
+      setSavedResult({ action: stockAction === 'receive' ? 'Received' : stockAction === 'remove' ? 'Removed' : 'Count corrected',
+        product: activeLine.name || activeLine.gtin, lot: activeLine.lot || 'Not recorded', before: activeLine.quantity,
+        change: stockAction === 'receive' ? `+${amount}` : stockAction === 'remove' ? `-${amount}` : `Set to ${amount}`,
+        after: stockAction === 'receive' ? activeLine.quantity + amount : stockAction === 'remove' ? activeLine.quantity - amount : amount,
+        user: state.actorDisplayName || state.actor, time: new Date().toLocaleTimeString() })
+      tone(true); await refresh(); reset()
+    } catch (error) {
+      setStatus({ severity: 'error', text: `NOT SAVED — ${error.message}` }); tone(false); setToast(error.message, 'error')
+    } finally { setBusy(false) }
+  }
   const inspect = async (barcode, primaryOnly = false) => {
+    setSavedResult(null)
     setBusy(true); setStatus({ severity: 'info', text: 'Reading label…' })
     try {
       const result = await api.previewReceive({ raw: barcode })
@@ -577,15 +648,17 @@ function Scan({ state, refresh, setToast }) {
       const details = { name: catalog.name || gudid.brandName || gudid.deviceDescription || '',
         manufacturer: catalog.manufacturer || gudid.companyName || '',
         category: catalog.category || (gudid.gmdnTerms || []).join('; ') || '' }
-      setCombined(barcode); setPreview(result); setMetadata(details)
+      setCombined(barcode); setPreview(result); setMetadata(details); setFdaConfirmed(result.registered || !gudid.found ? true : null)
       if (smartStacked && !primaryOnly && !primary && result.gtin && !result.lot && !result.expirationIso) {
         setPrimary(barcode)
-        setStatus({ severity: 'info', text: 'Primary UDI captured — scan the stacked lot / expiration barcode, or continue with primary only' })
+        setStatus({ severity: 'info', text: 'Product barcode read. Now scan the second barcode for the lot and expiration date, or continue without it.' })
         focusScanner(); return
       }
-      if (mode === 'rapid' && result.registered) await post(result, barcode, details)
-      else setStatus({ severity: result.registered ? 'info' : 'warning',
-        text: result.registered ? 'Label ready — verify and receive' : 'New product — complete registration below' })
+      const line = (state.stock || []).find(item => item.active && item.gtin === result.gtin
+        && (item.lot || '') === (result.lot || '') && (item.expirationIso || '') === (result.expirationIso || ''))
+      setStatus({ severity: result.registered ? 'info' : 'warning', text: line
+        ? `${line.name || line.gtin} · Lot ${line.lot || 'not recorded'} · ${line.quantity} in stock`
+        : result.registered ? 'New lot — check the details, then receive it' : 'New product — complete the information below' })
     } catch (error) {
       setStatus({ severity: 'error', text: `NOT RECEIVED — ${error.message}` }); tone(false); setToast(error.message, 'error'); focusScanner()
     } finally { setBusy(false) }
@@ -597,7 +670,7 @@ function Scan({ state, refresh, setToast }) {
       try {
         const assembled = await api.assembleUdi({ sessionKey: 'receive', symbol: value })
         if (assembled.status === 'WAITING') {
-          setPrimary(value); setStatus({ severity: 'info', text: 'First UDI symbol captured — scan its matching stacked symbol or continue with this symbol only' }); focusScanner(); return
+          setPrimary(value); setStatus({ severity: 'info', text: 'First barcode read. Scan the matching second barcode, or continue with only the first one.' }); focusScanner(); return
         }
         if (assembled.status === 'COMPLETE') { setPrimary(''); await inspect(assembled.combined, true); return }
       } catch (error) { setToast(error.message, 'error'); return }
@@ -606,50 +679,83 @@ function Scan({ state, refresh, setToast }) {
   }
   const gudid = preview?.gudid || {}
   return <Stack spacing={2}>
-    <PageHeader title="Receive stock" description="Keep the scanner aimed here: successful receipts return automatically to the next scan." />
+    <PageHeader title="Scan inventory" description="Scan a label, then choose what happened to that item." />
+    {savedResult && <Alert severity="success" variant="filled" sx={{ py: 2 }}>
+      <Typography variant="h5">{savedResult.action} successfully</Typography>
+      <Typography>{savedResult.product} · Lot {savedResult.lot}</Typography>
+      <Typography sx={{ mt: 1 }}>In stock: <b>{savedResult.before}</b> → {savedResult.change} → <b>{savedResult.after}</b></Typography>
+      <Typography variant="body2">Saved by {savedResult.user} at {savedResult.time}</Typography>
+    </Alert>}
     <Card><CardContent>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} justifyContent="space-between" alignItems={{ sm: 'center' }}>
-        <FormControl size="small" sx={{ minWidth: 180 }}><InputLabel>Receive mode</InputLabel>
-          <Select value={mode} label="Receive mode" onChange={e => { setMode(e.target.value); reset() }}>
-            <MenuItem value="rapid">Rapid — known items</MenuItem><MenuItem value="review">Review every item</MenuItem>
-          </Select></FormControl>
+      <Button size="small" onClick={() => setOptionsOpen(value => !value)}>{optionsOpen ? 'Hide scanner options' : 'Scanner options'}</Button>
+      {optionsOpen && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mt: 1 }} alignItems={{ sm: 'center' }}>
         <FormControlLabel control={<Switch checked={separate} onChange={e => { setSeparate(e.target.checked); reset() }} />}
-          label="Always capture UDI in two scans" />
+          label="This label always has two barcodes" />
         <FormControlLabel control={<Switch checked={smartStacked} onChange={e => setSmartStacked(e.target.checked)} />}
-          label="Detect stacked UDI automatically" />
-      </Stack>
+          label="Automatically join two-part medical device barcodes (UDI)" />
+      </Stack>}
       <Alert severity={status.severity} variant="filled" sx={{ my: 2 }}>
         <Typography variant="h6">{status.text}</Typography>{primary && <Typography variant="body2">Primary captured: {primary}</Typography>}
       </Alert>
       <TextField inputRef={scannerRef} autoFocus fullWidth label={primary ? 'Scan lot / expiration barcode' : 'Scan item barcode'}
-        value={capture} disabled={busy} onChange={e => setCapture(e.target.value)}
+        value={capture} disabled={busy || !!preview} onChange={e => setCapture(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); acceptScan() } }}
-        helperText="Scanner Enter, CR/LF, and Tab suffixes are accepted. The field stays ready for the next label." />
+        helperText="The app accepts Enter or Tab after a scan and stays ready for the next label." />
       <Stack direction="row" spacing={1} sx={{ mt: 1 }}><Button variant="outlined" disabled={!capture.trim() || busy} onClick={acceptScan}>Process scan</Button>
         {primary && <Button variant="outlined" disabled={busy} onClick={async () => {
           const assembled = await api.assembleUdi({ sessionKey: 'receive', completePending: 'true' }); setPrimary(''); await inspect(assembled.combined, true)
-        }}>Use captured symbol only</Button>}
+        }}>Continue with first barcode only</Button>}
         {(primary || preview) && <Button onClick={reset}>Cancel item</Button>}</Stack>
       {preview && <Stack spacing={2} sx={{ mt: 3 }}><Divider />
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 1 }}>
-          {[['GTIN', preview.gtin], ['Lot / batch', preview.lot || 'Not encoded'], ['Expiration', preview.expirationIso || 'Not encoded']].map(([label, value]) =>
+          {[["Barcode number (GTIN)", preview.gtin], ['Lot / batch', preview.lot || 'Not on barcode'], ['Expiration', preview.expirationIso || 'Not on barcode']].map(([label, value]) =>
             <Box key={label} sx={{ p: 1.5, bgcolor: 'action.hover', borderRadius: 1 }}><Typography variant="caption">{label}</Typography><Typography fontWeight={700}>{value}</Typography></Box>)}
         </Box>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 1fr' }, gap: 2 }}>
           <TextField label="Product name" value={metadata.name} disabled={preview.registered} onChange={e => setMetadata(m => ({ ...m, name: e.target.value }))} />
-          <TextField label="Quantity received" type="number" value={qty} inputProps={{ min: 1 }} onChange={e => setQty(e.target.value)} />
+          {!activeLine && !inactiveLine && <TextField label="Quantity received" type="number" value={qty} inputProps={{ min: 1 }} onChange={e => setQty(e.target.value)} />}
           <TextField label="Manufacturer" value={metadata.manufacturer} disabled={preview.registered} onChange={e => setMetadata(m => ({ ...m, manufacturer: e.target.value }))} />
           <TextField label="Category" value={metadata.category} disabled={preview.registered} onChange={e => setMetadata(m => ({ ...m, category: e.target.value }))} />
         </Box>
-        {gudid.lookupFailed && <Alert severity="warning">GUDID unavailable. Registration can continue manually.</Alert>}
-        <Stack direction="row" justifyContent="flex-end"><Button size="large" variant="contained" disabled={busy || Number(qty) <= 0 || !metadata.name.trim()}
+        {gudid.lookupFailed && <Alert severity="warning">The FDA product lookup is unavailable. You can still enter the product information yourself.</Alert>}
+        {!preview.registered && gudid.found && fdaConfirmed === null && <Card variant="outlined"><CardContent>
+          <Typography variant="h6">Is this the product in your hand?</Typography>
+          <Typography sx={{ mt: 1 }}><b>{metadata.name || 'Name not provided'}</b></Typography>
+          <Typography color="text.secondary">{metadata.manufacturer || 'Maker not provided'}</Typography>
+          <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
+            <Button variant="contained" color="success" onClick={() => setFdaConfirmed(true)}>Yes, this is it</Button>
+            <Button variant="outlined" onClick={() => { setFdaConfirmed(false); setMetadata({ name: '', manufacturer: '', category: '' }) }}>No, enter it myself</Button>
+          </Stack>
+        </CardContent></Card>}
+        {inactiveLine && <Alert severity="warning">This lot is in the archive. Open Archive to return it to current inventory before making another change.</Alert>}
+        {activeLine && <Card variant="outlined"><CardContent><Typography variant="h6">What changed?</Typography>
+          <Typography color="text.secondary" sx={{ mb: 2 }}>{activeLine.quantity} currently in stock</Typography>
+          {activeLine.disposition && activeLine.disposition !== 'AVAILABLE' && <Alert severity="warning" sx={{ mb: 2 }}>
+            This lot is marked {activeLine.disposition.replaceAll('_', ' ').toLowerCase()}. It cannot be received or removed until its use status is changed.
+          </Alert>}
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+            <Button variant={stockAction === 'receive' ? 'contained' : 'outlined'} disabled={activeLine.disposition !== 'AVAILABLE'} onClick={() => { setStockAction('receive'); setQty('1') }}>Receive more</Button>
+            <Button variant={stockAction === 'remove' ? 'contained' : 'outlined'} disabled={activeLine.disposition !== 'AVAILABLE' || activeLine.quantity < 1} onClick={() => { setStockAction('remove'); setQty('1') }}>Remove from stock</Button>
+            <Button variant={stockAction === 'correct' ? 'contained' : 'outlined'} onClick={() => { setStockAction('correct'); setQty(String(activeLine.quantity)) }}>Correct count</Button>
+          </Stack>
+          {stockAction && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} sx={{ mt: 2 }}>
+            <TextField autoFocus type="number" value={qty} onChange={e => setQty(e.target.value)} sx={{ width: 180 }}
+              label={stockAction === 'receive' ? 'Amount received' : stockAction === 'remove' ? 'Amount removed' : 'New total count'}
+              inputProps={{ min: stockAction === 'correct' ? 0 : 1, max: stockAction === 'remove' ? activeLine.quantity : undefined }} />
+            <Button size="large" variant="contained" disabled={busy || Number(qty) < (stockAction === 'correct' ? 0 : 1)
+              || (stockAction === 'remove' && Number(qty) > activeLine.quantity)} onClick={changeExistingStock}>
+              {stockAction === 'receive' ? 'Confirm receipt' : stockAction === 'remove' ? 'Confirm removal' : 'Save corrected count'}
+            </Button>
+          </Stack>}
+        </CardContent></Card>}
+        {!activeLine && !inactiveLine && (preview.registered || fdaConfirmed !== null) && <Stack direction="row" justifyContent="flex-end"><Button size="large" variant="contained" disabled={busy || Number(qty) <= 0 || !metadata.name.trim()}
           onClick={async () => { setBusy(true); try { await post(preview, combined) } catch (e) { setStatus({ severity: 'error', text: `NOT RECEIVED — ${e.message}` }); tone(false) } finally { setBusy(false) } }}>
-          {preview.registered ? 'Confirm receipt' : 'Register and receive'}</Button></Stack>
+          {preview.registered ? 'Receive new lot' : 'Add product and receive'}</Button></Stack>}
       </Stack>}
     </CardContent></Card>
-    <Card><CardContent><Typography variant="h6" gutterBottom>Recent receipts</Typography>
-      {!recent.length ? <EmptyState>No receipts this session.</EmptyState> : <Table size="small"><TableHead><TableRow><TableCell>Time</TableCell><TableCell>Product</TableCell><TableCell>Lot</TableCell><TableCell align="right">Qty</TableCell></TableRow></TableHead>
-        <TableBody>{recent.map(row => <TableRow key={row.id}><TableCell>{row.time}</TableCell><TableCell>{row.name}</TableCell><TableCell>{row.lot}</TableCell><TableCell align="right">{row.qty}</TableCell></TableRow>)}</TableBody></Table>}
+    <Card><CardContent><Typography variant="h6" gutterBottom>Recent scanner activity</Typography>
+      {!recent.length ? <EmptyState>No scanner activity this session.</EmptyState> : <Table size="small"><TableHead><TableRow><TableCell>Time</TableCell><TableCell>Action</TableCell><TableCell>Product</TableCell><TableCell>Lot</TableCell><TableCell align="right">Amount</TableCell></TableRow></TableHead>
+        <TableBody>{recent.map(row => <TableRow key={row.id}><TableCell>{row.time}</TableCell><TableCell>{row.action || 'Received'}</TableCell><TableCell>{row.name}</TableCell><TableCell>{row.lot}</TableCell><TableCell align="right">{row.qty}</TableCell></TableRow>)}</TableBody></Table>}
     </CardContent></Card>
   </Stack>
 }
@@ -692,7 +798,7 @@ function Issue({ state, refresh, setToast }) {
         onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); resolve() } }} />
       {line && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mt: 2 }} alignItems={{ sm: 'center' }}>
         <Box sx={{ flexGrow: 1 }}><Typography fontWeight={700}>{line.name || line.gtin}</Typography><Typography variant="body2">Lot {line.lot || '—'} · expires {line.expirationIso || '—'} · {line.quantity} available</Typography>
-          {fefo?.itemKey === line.itemKey ? <Chip size="small" color="success" label="FEFO recommended lot" sx={{ mt: 1 }} />
+          {fefo?.itemKey === line.itemKey ? <Chip size="small" color="success" label="Recommended: earliest expiration" sx={{ mt: 1 }} />
             : <Alert severity="warning" sx={{ mt: 1 }}>Earlier eligible lot {fefo?.lot || 'without a lot'} expires {fefo?.expirationIso || 'without a date'}. Confirm the physical label; this app will not substitute it.</Alert>}</Box>
         <TextField label="Quantity" type="number" value={qty} inputProps={{ min: 1, max: line.quantity }} onChange={e => setQty(e.target.value)} sx={{ width: 130 }} />
         <Button variant="contained" size="large" disabled={Number(qty) < 1 || Number(qty) > line.quantity} onClick={issue}>Confirm issue</Button>
@@ -743,18 +849,18 @@ function BatchScanner({ state, refresh, setToast, setView }) {
       const assembled = await api.assembleUdi({ sessionKey: 'batch', symbol: raw })
       awaitingStacked = assembled.status === 'WAITING'
       if (assembled.status === 'COMPLETE') { completed = assembled.combined; pairedFirstSymbol = assembled.secondSymbol ? assembled.firstSymbol : null }
-    } catch (error) { setToast(`UDI assembly failed: ${error.message}`, 'error'); return }
+    } catch (error) { setToast(`The two barcode parts could not be joined: ${error.message}`, 'error'); return }
     setQueue(current => {
       let prepared = current.filter(item => item.id !== pairedPendingId
         && !(pairedFirstSymbol && item.awaitingStacked && item.raw === pairedFirstSymbol))
       if (awaitingStacked) return [...prepared, {
         id: `${Date.now()}-${Math.random()}`, raw, quantity: 1, status: 'queued', awaitingStacked: true,
-        message: 'First UDI symbol captured — waiting for its matching symbol'
+        message: 'First barcode read — waiting for its matching second barcode'
       }]
       const existing = prepared.find(item => item.raw === completed && !['posted', 'auto-registered'].includes(item.status))
       if (existing) {
         return prepared.map(item => item.id === existing.id
-          ? { ...item, quantity: item.quantity + 1, status: 'queued', message: pairedPendingId ? 'Stacked UDI combined' : '' }
+          ? { ...item, quantity: item.quantity + 1, status: 'queued', message: pairedPendingId ? 'Two barcode parts joined' : '' }
           : item)
       }
       return [...prepared, {
@@ -762,7 +868,7 @@ function BatchScanner({ state, refresh, setToast, setView }) {
         raw: completed,
         quantity: 1,
         status: 'queued',
-        message: pairedPendingId ? 'Stacked UDI combined by server' : ''
+        message: pairedPendingId ? 'Two barcode parts joined' : ''
       }]
     })
   }
@@ -817,7 +923,7 @@ function BatchScanner({ state, refresh, setToast, setView }) {
           unresolved += 1
           updateItem(item.id, {
             status: 'registration',
-            message: `Register GTIN ${result.gtin} before posting`,
+            message: `Add product with barcode number (GTIN) ${result.gtin} before receiving`,
             gtin: result.gtin,
             suggestion: result.suggestion || {}
           })
@@ -862,19 +968,19 @@ function BatchScanner({ state, refresh, setToast, setView }) {
   return (
     <Stack spacing={2}>
       <PageHeader title="Batch scanner"
-        description="Capture and review scans released from a scanner's onboard memory before updating inventory."
+        description="Send the scanner’s saved barcodes here, check them, and then add the items to inventory."
         actions={<Button variant="contained" disabled={!pendingCount || posting} onClick={postBatch}>
           {posting ? 'Posting…' : `Post ${pendingUnits} unit${pendingUnits === 1 ? '' : 's'} (${pendingCount} lines)`}
         </Button>} />
       <Alert severity="info">
-        Configure the scanner to send Enter, CR/LF, or Tab after each stored barcode. Place the cursor below,
-        release the scanner memory, then review the queue before posting.
+        Set the scanner to press Enter or Tab after each saved barcode. Click the box below, send the saved scans,
+        and check each line before adding the items to inventory.
       </Alert>
       <Card><CardContent>
         <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }}>
           <Typography variant="h6" gutterBottom>Scanner capture</Typography>
           <FormControlLabel control={<Switch checked={smartStacked} onChange={event => setSmartStacked(event.target.checked)} />}
-            label="Combine stacked UDI automatically" />
+            label="Automatically join two-part medical device barcodes (UDI)" />
         </Stack>
         <TextField autoFocus fullWidth multiline minRows={3} label="Release stored scans here"
           value={buffer} onChange={event => acceptRelease(event.target.value)}
@@ -884,7 +990,7 @@ function BatchScanner({ state, refresh, setToast, setView }) {
               finishBuffer()
             }
           }}
-          helperText="Each terminator adds one scan. Stacked primary and production symbols are paired; repeated completed UDIs are combined into a quantity." />
+          helperText="Each Enter or Tab adds one scan. The app joins matching two-part barcodes and combines repeated items into one quantity." />
         <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
           <Button variant="outlined" disabled={!buffer.trim()} onClick={finishBuffer}>Add current scan</Button>
           <Chip label={`${queue.length} queue lines`} />
@@ -893,8 +999,8 @@ function BatchScanner({ state, refresh, setToast, setView }) {
       </CardContent></Card>
       <Card><CardContent sx={{ p: 0 }}>
         <Box sx={{ px: 2.5, py: 2, display: 'flex', justifyContent: 'space-between' }}>
-          <Box><Typography variant="h6">Release queue</Typography>
-            <Typography variant="body2" color="text.secondary">Nothing is written until Post batch is selected.</Typography></Box>
+          <Box><Typography variant="h6">Scanned items</Typography>
+            <Typography variant="body2" color="text.secondary">Inventory will not change until you select Add batch to inventory.</Typography></Box>
           <Stack direction="row" spacing={1} alignItems="center">
             <FormControl size="small" sx={{ minWidth: 150 }}><InputLabel>Status</InputLabel><Select
               value={statusFilter} label="Status" onChange={e => setStatusFilter(e.target.value)}>
@@ -907,8 +1013,8 @@ function BatchScanner({ state, refresh, setToast, setView }) {
             <Button size="small" color="error" onClick={() => { if (window.confirm(`Clear all ${queue.length} batch lines? This cannot be undone.`)) setQueue([]) }}>Clear all</Button>
           </Stack>
         </Box>
-        <Table size="small"><TableHead><TableRow><TableCell>Product / GTIN</TableCell><TableCell>Lot</TableCell>
-          <TableCell>Expiry / serial</TableCell><TableCell sx={{ width: 110 }}>Quantity</TableCell><TableCell sx={{ width: 150 }}>Definition / status</TableCell>
+        <Table size="small"><TableHead><TableRow><TableCell>Product / barcode number (GTIN)</TableCell><TableCell>Lot</TableCell>
+          <TableCell>Expiration / serial number</TableCell><TableCell sx={{ width: 110 }}>Quantity</TableCell><TableCell sx={{ width: 150 }}>Product information / status</TableCell>
           <TableCell>Message</TableCell><TableCell sx={{ width: 120 }}>Action</TableCell></TableRow></TableHead>
           <TableBody>{filteredRows.map(item => <TableRow key={item.id}>
             <TableCell><Typography variant="body2" fontWeight={600}>{item.product || 'Not parsed yet'}</Typography>
@@ -932,9 +1038,9 @@ function BatchScanner({ state, refresh, setToast, setView }) {
       <Dialog open={!!registering} onClose={() => setRegistering(null)} fullWidth maxWidth="sm">
         <DialogTitle>Register product without leaving batch</DialogTitle><DialogContent dividers><Stack spacing={2}>
           <Alert severity={registering?.suggestion?.found ? 'success' : 'info'}>
-            Definition source: <b>{registering?.suggestion?.found ? 'FDA AccessGUDID' : 'Manual entry'}</b>
+            Product information came from: <b>{registering?.suggestion?.found ? 'FDA product database' : 'Information entered here'}</b>
           </Alert>
-          <TextField label="GTIN" value={registering?.gtin || ''} disabled />
+          <TextField label="Barcode number (GTIN)" value={registering?.gtin || ''} disabled />
           <TextField autoFocus label="Product name" value={registration.name} onChange={e => setRegistration(v => ({ ...v, name: e.target.value }))} />
           <TextField label="Manufacturer" value={registration.manufacturer} onChange={e => setRegistration(v => ({ ...v, manufacturer: e.target.value }))} />
           <TextField label="Category" value={registration.category} onChange={e => setRegistration(v => ({ ...v, category: e.target.value }))} />
@@ -1001,7 +1107,7 @@ function Inventory({ state, run }) {
   }
   return (
     <Stack spacing={2}>
-    <PageHeader title="Inventory" description="Search active stock by product, GTIN, or lot and perform daily transactions."
+    <PageHeader title="Inventory" description="Find supplies by product name, barcode number (GTIN), or lot, and update them as needed."
       actions={<Button color="warning" variant="outlined" onClick={() => run(() => api.archiveExpired(), 'Expired inventory archived')}>
         Archive expired items</Button>} />
     <Card><CardContent>
@@ -1016,13 +1122,13 @@ function Inventory({ state, run }) {
           <Select value={category} label="Category" onChange={e => setCategory(e.target.value)}>
             <MenuItem value="">All categories</MenuItem>{categories.map(v => <MenuItem key={v} value={v}>{v}</MenuItem>)}
           </Select></FormControl>
-        <Chip label={`${rows.length} active stock lines`} />
+        <Chip label={`${rows.length} lots shown`} />
         <FormControlLabel control={<Switch checked={showInactive} onChange={e => setShowInactive(e.target.checked)} />}
-          label="Include non-available lots" />
+          label="Include lots that cannot be used" />
       </Stack>
       <Table size="small">
-        <TableHead><TableRow><TableCell>Product</TableCell><TableCell>GTIN</TableCell><TableCell>Lot</TableCell><TableCell>Expiration</TableCell>
-          <TableCell>Qty</TableCell><TableCell>Disposition</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
+        <TableHead><TableRow><TableCell>Product</TableCell><TableCell>Barcode number (GTIN)</TableCell><TableCell>Lot</TableCell><TableCell>Expiration</TableCell>
+          <TableCell>Quantity</TableCell><TableCell>Can it be used?</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
         <TableBody>
           {inventoryRows.map(l => (
             <TableRow hover key={l.itemKey} onClick={() => openDetails(l)}
@@ -1038,7 +1144,7 @@ function Inventory({ state, run }) {
                 <Button size="small" onClick={() => beginAction('pick', l)}>Pick</Button>
                 <Button size="small" onClick={() => beginAction('adjust', l)}>Adjust</Button>
                 <Button size="small" color="error" onClick={() => beginAction('archive', l)}>Archive</Button>
-                <Button size="small" color="warning" onClick={() => beginAction('disposition', l)}>Disposition</Button>
+                <Button size="small" color="warning" onClick={() => beginAction('disposition', l)}>Change use status</Button>
               </TableCell>
             </TableRow>
           ))}
@@ -1048,11 +1154,11 @@ function Inventory({ state, run }) {
       {!rows.length && <EmptyState>No active inventory matches this search.</EmptyState>}
     </CardContent></Card>
     <Dialog open={!!action} onClose={() => setAction(null)} fullWidth maxWidth="xs">
-      <DialogTitle>{action?.type === 'pick' ? 'Pick stock' : action?.type === 'adjust' ? 'Adjust count' : action?.type === 'disposition' ? 'Change disposition' : 'Archive lot'}</DialogTitle>
+      <DialogTitle>{action?.type === 'pick' ? 'Pick stock' : action?.type === 'adjust' ? 'Correct the count' : action?.type === 'disposition' ? 'Change whether this lot can be used' : 'Archive lot'}</DialogTitle>
       <DialogContent dividers><Typography variant="body2" sx={{ mb: 2 }}>
         {action?.line.name || action?.line.gtin} · Lot {action?.line.lot || 'not recorded'} · {action?.line.quantity} on hand
-      </Typography>{action?.type === 'disposition' && <FormControl fullWidth sx={{ mb: 2 }}><InputLabel>Disposition</InputLabel>
-        <Select value={actionDisposition} label="Disposition" onChange={e => setActionDisposition(e.target.value)}>
+      </Typography>{action?.type === 'disposition' && <FormControl fullWidth sx={{ mb: 2 }}><InputLabel>Use status</InputLabel>
+        <Select value={actionDisposition} label="Use status" onChange={e => setActionDisposition(e.target.value)}>
           {['AVAILABLE','QUARANTINED','RECALLED','EXPIRED','DAMAGED','PENDING_REVIEW','ISSUED_CONSUMED','WASTED','DESTROYED','ARCHIVED'].map(value =>
             <MenuItem key={value} value={value}>{value.replaceAll('_', ' ')}</MenuItem>)}</Select></FormControl>}
       <TextField autoFocus fullWidth type={['archive','disposition'].includes(action?.type) ? 'text' : 'number'}
@@ -1068,7 +1174,7 @@ function Inventory({ state, run }) {
         <DialogTitle>{selected.name || 'Inventory item'}</DialogTitle>
         <DialogContent dividers>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 2, mb: 3 }}>
-            {[['GTIN', selected.gtin], ['Lot / batch', selected.lot || 'Not recorded'],
+            {[["Barcode number (GTIN)", selected.gtin], ['Lot / batch', selected.lot || 'Not recorded'],
               ['Expiration', selected.expirationIso || 'Not recorded'], ['On hand', selected.quantity],
               ['Manufacturer', selected.manufacturer || 'Not recorded'],
               ['Category', selected.category || 'Not recorded']].map(([label, value]) =>
@@ -1079,7 +1185,7 @@ function Inventory({ state, run }) {
           {historyError && <Alert severity="error" sx={{ mb: 2 }}>{historyError}</Alert>}
           <Table size="small">
             <TableHead><TableRow><TableCell>Date and time</TableCell><TableCell>Change</TableCell>
-              <TableCell>Balance</TableCell><TableCell>Operator</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
+              <TableCell>Amount after change</TableCell><TableCell>Person</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
             <TableBody>{history.map((event, index) => <TableRow key={`${event.occurredUtc}-${index}`}>
               <TableCell>{new Date(event.occurredUtc).toLocaleString()}</TableCell>
               <TableCell><Typography variant="body2" fontWeight={600}>{eventLabel(event.eventType)}</Typography>
@@ -1100,8 +1206,8 @@ function Inventory({ state, run }) {
     </Dialog>
     <Dialog open={!!correction} onClose={() => setCorrection(null)} fullWidth maxWidth="xs">
       <DialogTitle>Correct transaction</DialogTitle><DialogContent dividers><Stack spacing={2}>
-        <Alert severity="warning">The original event remains immutable. This records a superseding balance and links it to event {correction?.eventId}.</Alert>
-        <TextField type="number" label="Correct resulting lot balance" value={correctionQuantity}
+        <Alert severity="warning">The original entry will stay in the history. Your correction will be added beside it so the change is clear.</Alert>
+        <TextField type="number" label="Correct quantity for this lot" value={correctionQuantity}
           inputProps={{ min: 0 }} onChange={e => setCorrectionQuantity(e.target.value)} />
         <TextField label="Required correction reason" value={correctionReason} onChange={e => setCorrectionReason(e.target.value)} />
       </Stack></DialogContent><DialogActions><Button onClick={() => setCorrection(null)}>Cancel</Button>
@@ -1122,7 +1228,7 @@ function Archive({ state, run }) {
     `${line.name}${line.gtin}${line.lot}`.toLowerCase().includes(filter.toLowerCase()))
   const { pageRows: archiveRows, pager: archivePager } = usePagedRows(rows)
   return <Stack spacing={2}>
-    <PageHeader title="Archive" description="Browse inactive inventory lots and restore them with an append-only audit event." />
+    <PageHeader title="Archive" description="Find lots that are no longer in current inventory and return one if it was archived by mistake." />
     <Card><CardContent><Stack direction="row" spacing={1} sx={{ mb: 2 }}>
       <TextField size="small" label="Search archive" value={filter} onChange={e => setFilter(e.target.value)} />
       <Chip label={`${rows.length} archived lots`} /></Stack>
@@ -1217,14 +1323,14 @@ function Count({ state, run }) {
   return (
     <Stack spacing={2}>
       <PageHeader title="Inventory count"
-        description="Reconcile the paper ledger by scanning its QR codes, or enter physical counts in bulk."
+        description="Compare what is on the shelf with the amount in the app. Scan the printed count sheet or enter your counts below."
         actions={<Button variant="contained" disabled={!changed.length} onClick={save}>
-          Post {changed.length || ''} adjustment{changed.length === 1 ? '' : 's'}
+          Save {changed.length || ''} corrected count{changed.length === 1 ? '' : 's'}
         </Button>} />
       <Card><CardContent>
         <Typography variant="h6">Scan paper ledger QR</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Scan a row from the printed ledger, then enter the signed change recorded on paper.
+          Scan a row from the printed count sheet, then enter how much the amount went up or down.
         </Typography>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }}>
           <TextField autoFocus size="small" label="Scan QR code" value={scanValue}
@@ -1236,17 +1342,17 @@ function Count({ state, run }) {
             <Box sx={{ minWidth: 220 }}><Typography variant="body2" fontWeight={700}>
               {selected.name || selected.gtin}</Typography>
               <Typography variant="caption">Lot {selected.lot || '—'} · Current {selected.quantity}</Typography></Box>
-            <TextField size="small" label="Delta (+ / -)" type="number" value={delta}
+            <TextField size="small" label="Change (+ or -)" type="number" value={delta}
               onChange={event => setDelta(event.target.value)}
               onKeyDown={event => event.key === 'Enter' && applyDelta()} sx={{ width: 150 }} />
-            <Button variant="contained" onClick={applyDelta}>Apply delta</Button>
+            <Button variant="contained" onClick={applyDelta}>Save change</Button>
           </>}
         </Stack>
         {scanMessage && <Alert severity="warning" sx={{ mt: 2 }}>{scanMessage}</Alert>}
       </CardContent></Card>
       <Card><CardContent sx={{ p: 0 }}>
-        <Box sx={{ px: 2, pt: 2 }}><Typography variant="h6">Bulk physical count</Typography>
-          <Typography variant="body2" color="text.secondary">Enter counted quantities directly when transcribing the full sheet.</Typography></Box>
+        <Box sx={{ px: 2, pt: 2 }}><Typography variant="h6">Enter several shelf counts</Typography>
+          <Typography variant="body2" color="text.secondary">Type the amount you counted for each lot on the sheet.</Typography></Box>
         <Box sx={{ p: 2, display: 'flex', gap: 2, alignItems: 'center' }}>
           <TextField size="small" label="Find product or lot" value={filter}
             onChange={event => setFilter(event.target.value)} sx={{ width: 340 }} />
@@ -1254,10 +1360,10 @@ function Count({ state, run }) {
           <Chip color={changed.length ? 'warning' : 'default'} label={`${changed.length} changed`} />
         </Box>
         <Table size="small">
-          <TableHead><TableRow><TableCell>Product</TableCell><TableCell>GTIN</TableCell>
+          <TableHead><TableRow><TableCell>Product</TableCell><TableCell>Barcode number (GTIN)</TableCell>
             <TableCell>Lot</TableCell><TableCell>Expiration</TableCell>
-            <TableCell align="right">System qty</TableCell><TableCell sx={{ width: 150 }}>Counted qty</TableCell>
-            <TableCell align="right">Variance</TableCell></TableRow></TableHead>
+            <TableCell align="right">Amount in app</TableCell><TableCell sx={{ width: 150 }}>Amount counted</TableCell>
+            <TableCell align="right">Difference</TableCell></TableRow></TableHead>
           <TableBody>{countRows.map(line => {
             const counted = counts[line.itemKey]
             const variance = counted === '' ? 0 : Number(counted) - line.quantity
@@ -1306,10 +1412,10 @@ function Management({ state, run, setView }) {
         <Card><CardContent><Typography color="text.secondary" variant="body2">Catalog products</Typography>
           <Typography variant="h4">{catalog.length}</Typography></CardContent></Card>
       </Box>
-      {quality.length > 0 && <Alert severity="warning"><b>{quality.length} catalog definition{quality.length === 1 ? '' : 's'} need follow-up.</b> Missing manufacturer, category, or descriptive GUDID data does not block receiving, but should be completed here.</Alert>}
+      {quality.length > 0 && <Alert severity="warning"><b>{quality.length} product record{quality.length === 1 ? '' : 's'} need more information.</b> You can still receive these products. Add the missing maker, category, or description when you can.</Alert>}
       <Card><CardContent sx={{ p: 0 }}>
         <Box sx={{ p: 2.5 }}><Typography variant="h6">Replenishment plan</Typography>
-          <Typography variant="body2" color="text.secondary">PAR values take precedence; other targets use consumption history.</Typography></Box>
+          <Typography variant="body2" color="text.secondary">The preferred stock level is used when one is set. Otherwise, the app estimates the need from past use.</Typography></Box>
         <Table size="small"><TableHead><TableRow><TableCell>Product</TableCell><TableCell>GTIN</TableCell>
           <TableCell align="right">On hand</TableCell><TableCell align="right">Target</TableCell>
           <TableCell align="right">Order qty</TableCell><TableCell>Basis</TableCell>
@@ -1319,7 +1425,7 @@ function Management({ state, run, setView }) {
             <TableCell align="right">{item.onHand}</TableCell>
             <TableCell align="right">{item.parProvided ? item.par : item.suggestedPar}</TableCell>
             <TableCell align="right"><Chip color="warning" size="small" label={item.suggestedOrderQty} /></TableCell>
-            <TableCell>{item.parProvided ? 'Configured PAR' : 'Consumption model'}</TableCell>
+            <TableCell>{item.parProvided ? 'Preferred stock level' : 'Estimated from past use'}</TableCell>
             <TableCell align="right">${(item.estimatedCost || 0).toFixed(2)}</TableCell>
           </TableRow>)}</TableBody></Table>{reorderPager}
         {!reorder.length && <EmptyState>No items currently need replenishment.</EmptyState>}
@@ -1328,7 +1434,7 @@ function Management({ state, run, setView }) {
         <Box sx={{ p: 2.5 }}><Typography variant="h6">Catalog controls</Typography></Box>
         <Table size="small"><TableHead><TableRow><TableCell>Product</TableCell><TableCell>Manufacturer</TableCell>
           <TableCell>Category</TableCell><TableCell align="right">Unit price</TableCell>
-          <TableCell align="right">PAR</TableCell><TableCell>Definition provenance</TableCell><TableCell>Quality</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
+          <TableCell align="right">Preferred stock level</TableCell><TableCell>Product information source</TableCell><TableCell>Information check</TableCell><TableCell>Actions</TableCell></TableRow></TableHead>
           <TableBody>{catalogRows.map(item => <TableRow key={item.gtin}><TableCell>{item.name}</TableCell>
             <TableCell>{item.manufacturer || '—'}</TableCell><TableCell>{item.category || '—'}</TableCell>
             <TableCell align="right">${(item.unitPrice || 0).toFixed(2)}</TableCell>
@@ -1376,25 +1482,25 @@ function Settings({ state, run }) {
     value={form[key] ?? ''} helperText={helper} onChange={event => set(key, event.target.value)} />
   return (
     <Stack spacing={2}>
-      <PageHeader title="Settings" description="Configure this workstation and inventory planning behavior."
+      <PageHeader title="Settings" description="Choose how scanning and inventory planning work in this app."
         actions={<Button variant="contained" onClick={save}>Save settings</Button>} />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 2 }}>
-        <Card><CardContent><Typography variant="h6" gutterBottom>Workstation</Typography>
+        <Card><CardContent><Typography variant="h6" gutterBottom>This computer and user</Typography>
           <Stack spacing={2}>
-            <TextField size="small" label="Device ID" value={form.deviceId ?? ''}
+            <TextField size="small" label="Computer name" value={form.deviceId ?? ''}
               onChange={event => set('deviceId', event.target.value)} />
-            <TextField size="small" label="Authenticated Windows user" value={initial.actor ?? ''}
-              disabled helperText="Derived from the signed-in Windows account; cannot be edited." />
-            <TextField size="small" label="Operator name" value={initial.actorDisplayName ?? ''} disabled
-              helperText="Bound to this Windows account during required first-time setup." />
-            {numberField('scannerMinimumLength', 'Minimum scanner length', 'Reject shorter scanner input')}
-            {numberField('scannerDefaultQuantity', 'Default received quantity', 'Initial quantity after each scan')}
+            <TextField size="small" label="Windows account" value={initial.actor ?? ''}
+              disabled helperText="This comes from the Windows account signed in on this computer and cannot be changed here." />
+            <TextField size="small" label="Your name" value={initial.actorDisplayName ?? ''} disabled
+              helperText="This name was saved for your Windows account during first-time setup." />
+            {numberField('scannerMinimumLength', 'Shortest accepted barcode', 'Shorter scans will be ignored')}
+            {numberField('scannerDefaultQuantity', 'Usual quantity received', 'Starting quantity shown after each scan')}
             <FormControlLabel control={<Switch checked={form.scannerAutoFocus === 'true'}
-              onChange={event => set('scannerAutoFocus', String(event.target.checked))} />} label="Auto-focus scanner fields" />
+              onChange={event => set('scannerAutoFocus', String(event.target.checked))} />} label="Keep the cursor ready for the next scan" />
             <FormControlLabel control={<Switch checked={form.scannerSound === 'true'}
               onChange={event => set('scannerSound', String(event.target.checked))} />} label="Play confirmation sound" />
             <FormControlLabel control={<Switch checked={form.scannerAutoSubmit === 'true'}
-              onChange={event => set('scannerAutoSubmit', String(event.target.checked))} />} label="Auto-submit reviewed scans" />
+              onChange={event => set('scannerAutoSubmit', String(event.target.checked))} />} label="Save checked scans automatically" />
             <Divider />
             <Typography variant="body2" color="text.secondary">Shared OneDrive folder</Typography>
             <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>{state.sharedRoot || 'Not configured'}</Typography>
@@ -1404,20 +1510,20 @@ function Settings({ state, run }) {
         </CardContent></Card>
         <Card><CardContent><Typography variant="h6" gutterBottom>Inventory planning</Typography>
           <Stack spacing={2}>
-            {numberField('staleDays', 'Stale inventory threshold (days)', 'Flags stock with no recent activity')}
-            {numberField('reorderWindowDays', 'Usage history window (days)', 'Period used to calculate average consumption')}
-            {numberField('reorderLeadDays', 'Supplier lead time (days)', 'Expected delivery lead time')}
-            {numberField('reorderSafetyDays', 'Safety stock (days)', 'Additional usage buffer')}
-            {numberField('reorderCoverageDays', 'Order coverage (days)', 'Target stock coverage after replenishment')}
+            {numberField('staleDays', 'Days without activity before a reminder', 'Marks stock that has not changed recently')}
+            {numberField('reorderWindowDays', 'Past days used to estimate use', 'How far back the app looks when estimating average use')}
+            {numberField('reorderLeadDays', 'Expected delivery time (days)', 'Usual number of days between ordering and delivery')}
+            {numberField('reorderSafetyDays', 'Extra supply to keep (days)', 'Additional supply kept in case of delay or higher use')}
+            {numberField('reorderCoverageDays', 'Supply to order (days)', 'How many days the new order should cover')}
           </Stack>
         </CardContent></Card>
-        <Card><CardContent><Typography variant="h6" gutterBottom>FDA AccessGUDID</Typography>
+        <Card><CardContent><Typography variant="h6" gutterBottom>FDA medical device lookup</Typography>
           <FormControlLabel control={<Switch checked={form.gudidEnabled === 'true'}
             onChange={event => set('gudidEnabled', String(event.target.checked))} />}
-            label="Use GUDID suggestions for unknown products" />
+            label="Look up unknown products in the FDA database" />
           <FormControlLabel control={<Switch checked={form.gudidAutoRegistration === 'true'}
             onChange={event => set('gudidAutoRegistration', String(event.target.checked))} />}
-            label="Automatically register exact GUDID matches" />
+            label="Add a product automatically when the FDA match is exact" />
           <FormControlLabel control={<Switch checked={form.compactMode === 'true'}
             onChange={event => set('compactMode', String(event.target.checked))} />}
             label="Compact daily-work layout" />
@@ -1425,9 +1531,9 @@ function Settings({ state, run }) {
             {initial.gudidEndpoint}
           </Typography>
         </CardContent></Card>
-        <Card><CardContent><Typography variant="h6" gutterBottom>Expiry distribution list</Typography>
+        <Card><CardContent><Typography variant="h6" gutterBottom>Who should receive expiration reminders?</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Shared recipient data for future expiry notifications. Sending notifications is deferred beyond RC1.
+            Save the email addresses that should receive expiration reminders when this feature becomes available. The app does not send these emails yet.
           </Typography>
           <TextField fullWidth multiline minRows={4} label="One email address per line" value={distro}
             onChange={event => setDistro(event.target.value)} />
@@ -1435,15 +1541,15 @@ function Settings({ state, run }) {
             'Distribution list saved')}>Save distribution list</Button>
         </CardContent></Card>
       </Box>
-      <Card><CardContent><Typography variant="h6" gutterBottom>Shared history policy</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>This audited policy applies to every workstation. Routine history is capped at 50 entries per lot; immutable events remain authoritative.</Typography>
+      <Card><CardContent><Typography variant="h6" gutterBottom>How long to keep inventory history</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>These limits apply to everyone using the shared inventory. Up to 50 recent changes are shown for each lot; the app keeps the required underlying records.</Typography>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }}>
-          <TextField size="small" type="number" label="Retention days" defaultValue={state.historyRetentionDays || 730} id="history-retention" />
-          <TextField size="small" type="number" label="Entries per lot" defaultValue={state.historyEntriesPerLot || 50} id="history-entries" inputProps={{ min: 1, max: 50 }} />
+          <TextField size="small" type="number" label="Days to keep history" defaultValue={state.historyRetentionDays || 730} id="history-retention" />
+          <TextField size="small" type="number" label="Changes shown for each lot" defaultValue={state.historyEntriesPerLot || 50} id="history-entries" inputProps={{ min: 1, max: 50 }} />
           <Button variant="outlined" onClick={() => run(() => api.sharedHistorySettings({
             historyRetentionDays: document.getElementById('history-retention').value,
             historyEntriesPerLot: document.getElementById('history-entries').value
-          }), 'Shared history policy saved')}>Save shared policy</Button>
+          }), 'History settings saved')}>Save history settings</Button>
         </Stack>
       </CardContent></Card>
     </Stack>
@@ -1452,20 +1558,20 @@ function Settings({ state, run }) {
 
 function IntegrationAdmin({ state, run }) {
   const integration = state.integration || {}
-  const status = ({ NOT_CONFIGURED: 'Not configured', PUBLISHED_LOCALLY: 'Export generated locally',
-    EXTERNALLY_REPORTED_SUCCESS: 'Processed successfully by external flow', EXTERNAL_STATUS_STALE: 'External status is stale' })[integration.status] || 'Status unavailable'
+  const status = ({ NOT_CONFIGURED: 'The reporting connection has not been set up.', PUBLISHED_LOCALLY: 'The inventory files are ready and waiting to be collected.',
+    EXTERNALLY_REPORTED_SUCCESS: 'The reporting system received the inventory files.', EXTERNAL_STATUS_STALE: 'The reporting system has not confirmed a recent update. Ask for help if this continues.' })[integration.status] || 'The reporting status is not available.'
   return <Stack spacing={2}><PageHeader title="Integration status"
-    description="Local CSV publication for the externally owned Power Automate and Dataverse workflow. The app has no Dataverse credentials." />
+    description="Check whether the inventory files are ready for your team's reporting system." />
     <Alert severity={integration.status === 'EXTERNALLY_REPORTED_SUCCESS' ? 'success' : 'info'}>{status}</Alert>
-    <Card><CardContent><Typography variant="h6" gutterBottom>Published projections</Typography>
+    <Card><CardContent><Typography variant="h6" gutterBottom>Shared inventory files</Typography>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: 2 }}>
         {[['Active inventory', integration.activeRows, integration.activePath], ['Inactive inventory', integration.inactiveRows, integration.inactivePath],
           ['Routine history', integration.historyRows, integration.historyPath]].map(([label, count, path]) =>
           <Box key={label}><Typography variant="caption" color="text.secondary">{label}</Typography>
             <Typography variant="h5">{count ?? '—'} rows</Typography><Typography variant="caption" sx={{ wordBreak: 'break-all' }}>{path}</Typography></Box>)}
-      </Box><Divider sx={{ my: 2 }} /><Typography variant="body2">Active checksum: <code>{integration.checksum || 'Unavailable'}</code></Typography>
-      <Typography variant="body2">Newest source event: {integration.maximumEventUtc || 'None'}</Typography>
-      <Button sx={{ mt: 2 }} variant="contained" onClick={() => run(() => api.republish(), 'Projections republished')}>Republish current projection</Button>
+      </Box><Divider sx={{ my: 2 }} /><Typography variant="body2">File check number: <code>{integration.checksum || 'Unavailable'}</code></Typography>
+      <Typography variant="body2">Most recent inventory change: {integration.maximumEventUtc || 'None'}</Typography>
+      <Button sx={{ mt: 2 }} variant="contained" onClick={() => run(() => api.republish(), 'Inventory files refreshed')}>Refresh inventory files</Button>
     </CardContent></Card></Stack>
 }
 
@@ -1477,12 +1583,12 @@ function SessionReconciliation({ state }) {
     {error && <Alert severity="error">{error}</Alert>}
     <Card><CardContent>{!summary ? <Typography>Loading session…</Typography> : <>
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 2 }}>
-        {[['Received units', summary.receivedUnits], ['Issued units', summary.issuedUnits], ['Adjustments', summary.adjustments],
-          ['Pending writes', summary.pendingWrites], ['Audit errors', summary.auditErrors]].map(([label, value]) =>
+        {[['Received units', summary.receivedUnits], ['Issued units', summary.issuedUnits], ['Corrections', summary.adjustments],
+          ['Changes still saving', summary.pendingWrites], ['Record errors', summary.auditErrors]].map(([label, value]) =>
           <Box key={label}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="h4">{value}</Typography></Box>)}
       </Box><Alert severity={summary.pendingWrites || summary.auditErrors ? 'warning' : 'success'} sx={{ mt: 2 }}>
-        {summary.pendingWrites || summary.auditErrors ? 'Resolve pending writes or audit errors before relying on reconciliation.' : 'Session reconciliation is clear.'}
-      </Alert><Button sx={{ mt: 2 }} variant="outlined" onClick={() => window.print()}>Print reconciliation</Button></>}
+        {summary.pendingWrites || summary.auditErrors ? 'Some work has not finished saving. Do not repeat it. Ask for help before closing the app.' : 'Your shift review is complete. No problems were found.'}
+      </Alert><Button sx={{ mt: 2 }} variant="outlined" onClick={() => window.print()}>Print shift review</Button></>}
     </CardContent></Card></Stack>
 }
 
@@ -1524,17 +1630,17 @@ function Registration({ state, run }) {
   return (
     <Stack spacing={2}>
     <PageHeader title="Product registration"
-      description="Create or maintain catalog records, PAR levels, pricing, and product classification." />
+      description="Add a product or update its name, maker, category, price, and preferred stock level." />
     <Card><CardContent>
       <Typography variant="h6" gutterBottom>Register / update product</Typography>
       {lookupError && <Alert severity="warning" sx={{ mb: 2 }}>{lookupError}</Alert>}
       <Stack spacing={1} sx={{ maxWidth: 520 }}>
         <Stack direction="row" spacing={1}>
-          <TextField fullWidth size="small" label="GTIN" value={form.gtin} onChange={e => set('gtin', e.target.value)} />
-          <Button onClick={lookup}>GUDID lookup</Button>
+          <TextField fullWidth size="small" label="Barcode number (GTIN)" value={form.gtin} onChange={e => set('gtin', e.target.value)} />
+          <Button onClick={lookup}>Look up in FDA database</Button>
         </Stack>
         <Alert severity={form.source === 'GUDID' ? 'success' : 'info'}>
-          Definition source: <b>{form.source === 'GUDID' ? 'FDA AccessGUDID' : 'Manual entry'}</b>
+          Product information: <b>{form.source === 'GUDID' ? 'Found in the FDA device database' : 'Entered by a person'}</b>
         </Alert>
         <TextField size="small" label="Name" value={form.name} onChange={e => set('name', e.target.value)} />
         <TextField size="small" label="Manufacturer" value={form.manufacturer} onChange={e => set('manufacturer', e.target.value)} />
@@ -1542,7 +1648,7 @@ function Registration({ state, run }) {
           helperText={categories.length ? `Existing: ${categories.join(', ')}` : ''} />
         <Stack direction="row" spacing={1}>
           <TextField size="small" label="Unit price" value={form.unitPrice} onChange={e => set('unitPrice', e.target.value)} />
-          <TextField size="small" label="PAR (blank = none)" value={form.par} onChange={e => set('par', e.target.value)} />
+          <TextField size="small" label="Preferred stock level (optional)" value={form.par} onChange={e => set('par', e.target.value)} />
         </Stack>
         <TextField size="small" label="Notes" value={form.notes} onChange={e => set('notes', e.target.value)} />
         <Button variant="contained" onClick={save}>Save product</Button>
@@ -1620,25 +1726,28 @@ function Diagnostics({ state, run }) {
   return (
     <Card><CardContent>
       <Typography variant="h6" gutterBottom>Diagnostics</Typography>
-      <Typography variant="body2">Shared root: {state.sharedRoot || '(not set)'}</Typography>
-      <Typography variant="body2">Events: {state.eventCount} · Pending: {state.pendingCount}</Typography>
-      <Typography variant="body2">Version: {state.applicationVersion || 'unknown'} · Channel: pre-release</Typography>
+      <Alert severity={state.trailComplete && reliability.healthy ? 'success' : 'warning'} sx={{ mb: 2 }}>
+        {state.trailComplete && reliability.healthy ? 'The app is ready to use.' : 'The app needs attention. Do not repeat an action that may not have saved. Ask your app support person for help.'}
+      </Alert>
       <Alert severity={state.inventoryLedgerReady ? 'success' : 'warning'} sx={{ my: 2 }}>
-        <b>Dataverse inventory export:</b> {state.inventoryLedgerReady ? 'Ready' : 'Needs attention'}<br />
+        <b>Inventory file for reporting:</b> {state.inventoryLedgerReady ? 'Ready' : 'Needs attention'}<br />
         <span style={{ overflowWrap: 'anywhere' }}>{state.inventoryLedgerPath || 'Configure the shared folder first.'}</span>
         {state.inventoryLedgerWarning && <><br />{state.inventoryLedgerWarning}</>}
       </Alert>
       <Alert severity={reliability.healthy ? 'success' : 'warning'} sx={{ my: 2 }}>
-        <b>Backup and OneDrive health:</b> {reliability.healthy ? 'Local coverage checks passed' : 'Review required'}<br />
-        Events: {reliability.eventDirectoryPresent ? 'covered' : 'missing'} · Users: {reliability.onboardingCovered ? 'covered' : 'missing'} ·
-        Projection: {reliability.projectionCovered ? 'covered' : 'missing'} · Checkpoint: {reliability.checkpointPresent ? 'present' : 'missing'} ·
-        Conflict copies: {reliability.conflictCopies ?? 0}
+        <b>Shared-folder check:</b> {reliability.healthy ? 'No problems found' : 'Ask support to review this'}<br />
+        Inventory records: {reliability.eventDirectoryPresent ? 'found' : 'missing'} · User names: {reliability.onboardingCovered ? 'found' : 'missing'} ·
+        Reporting file: {reliability.projectionCovered ? 'found' : 'missing'} · Recovery information: {reliability.checkpointPresent ? 'found' : 'missing'} ·
+        Possible duplicate files: {reliability.conflictCopies ?? 0}
         {(reliability.warnings || []).map(warning => <Typography key={warning} variant="body2">{warning}</Typography>)}
       </Alert>
-      <Typography variant="body2">GUDID enabled: {String(state.gudidEnabled)}</Typography>
-      <Typography variant="body2" color="error" sx={{ whiteSpace: 'pre-wrap' }}>
-        {(state.errors || []).join('\n')}
-      </Typography>
+      <details><summary>Show technical details</summary><Box sx={{ mt: 1 }}>
+        <Typography variant="body2">Shared inventory folder: {state.sharedRoot || '(not set)'}</Typography>
+        <Typography variant="body2">Saved changes: {state.eventCount} · Still waiting: {state.pendingCount}</Typography>
+        <Typography variant="body2">Version: {state.applicationVersion || 'unknown'} · Channel: pre-release</Typography>
+        <Typography variant="body2">FDA device lookup: {state.gudidEnabled ? 'On' : 'Off'}</Typography>
+        <Typography variant="body2" color="error" sx={{ whiteSpace: 'pre-wrap' }}>{(state.errors || []).join('\n')}</Typography>
+      </Box></details>
     </CardContent></Card>
   )
 }

@@ -14,6 +14,11 @@ public final class BrowserServerTest {
         System.setProperty("medsupply.localBase", base.toString());
         System.setProperty("medsupply.noDesktop", "true");
         AppConfig config = AppConfig.load();
+        String encodedPickerPath = java.util.Base64.getEncoder().encodeToString(
+                "Y:\\MedicalSupply".getBytes(StandardCharsets.UTF_8));
+        Path parsedPickerPath = BrowserServer.parseWindowsPickerOutput(
+                "#< CLIXML startup noise<Objs>...</Objs>MEDSUPPLY_PATH_BASE64:" + encodedPickerPath + "<Objs>more noise</Objs>");
+        check("Y:\\MedicalSupply".equals(parsedPickerPath.toString()), "folder picker ignores PowerShell startup output");
         AppService svc = new AppService(config, null);
         Path selected = base.resolve("shared");
         BrowserServer server = new BrowserServer(svc, config, initial -> selected);
@@ -22,7 +27,7 @@ public final class BrowserServerTest {
             Map<String, Object> configure = post(origin, "/api/choose-folder", server.token(), "{}");
             check(configure.containsKey("message"), "configure allowed before onboarding");
             Map<String, Object> blocked = post(origin, "/api/report", server.token(), "{}");
-            check(Json.str(blocked, "message").contains("operator registration"), "operations blocked before identity registration");
+            check(Json.str(blocked, "message").contains("Enter your name"), "operations blocked before identity registration");
             post(origin, "/api/identity/register", server.token(), "{\"displayName\":\"Browser Test Operator\"}");
             Map<String, Object> onboarding = get(origin, "/api/state", server.token());
             check(Boolean.TRUE.equals(onboarding.get("identityRegistered")), "identity registered");
@@ -56,7 +61,7 @@ public final class BrowserServerTest {
             check(Boolean.FALSE.equals(incomplete.get("trailComplete")),
                     "poll discovers late corrupt event");
             Map<String, Object> blockedReport = post(origin, "/api/report", server.token(), "{}");
-            check(Json.str(blockedReport, "message").contains("Report blocked"),
+            check(Json.str(blockedReport, "message").contains("report is not ready"),
                     "report reload blocks stale incomplete trail");
 
             // Missing token is rejected.
