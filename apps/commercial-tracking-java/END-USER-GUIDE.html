@@ -40,18 +40,18 @@
 
   <h2>3. Receive packages</h2>
   <ol>
-    <li>Open <strong>Operations → Receive Packages</strong>.</li>
+    <li>Open <strong>Receive Packages</strong>.</li>
     <li>Confirm the receiving location shown on screen.</li>
     <li>Scan the package barcode. If scanning is unavailable, use the approved manual-entry method.</li>
     <li>Confirm the accepted result before moving the package. Do not repeatedly scan while a result is pending.</li>
     <li>Continue until all packages are listed in the current session.</li>
-    <li>Open <strong>Current Session</strong>, reconcile the physical packages to the screen, and finish the session.</li>
+    <li>Open <strong>Today’s Work</strong>, compare the physical packages with the screen, and finish your work.</li>
     <li>If prompted, create or complete the inbound manifest according to local procedure.</li>
   </ol>
 
   <h2>4. Release packages</h2>
   <ol>
-    <li>Open <strong>Operations → Release Packages</strong>.</li>
+    <li>Open <strong>Release Packages</strong>.</li>
     <li>Select or enter the recipient before scanning.</li>
     <li>Verify the recipient using your site’s identity-check procedure.</li>
     <li>Scan each package and confirm that the screen shows the expected package and recipient.</li>
@@ -66,18 +66,20 @@
     <tbody>
       <tr><td>Receive Packages</td><td>Record incoming packages at a confirmed location.</td></tr>
       <tr><td>Release Packages</td><td>Assign and release packages to a verified recipient.</td></tr>
-      <tr><td>Current Session</td><td>Review scans, reconcile work, and finish the active session.</td></tr>
-      <tr><td>Package History</td><td>Search the append-only history for a package.</td></tr>
+      <tr><td>Today’s Work</td><td>Review scans, compare them with the packages in front of you, and finish your work.</td></tr>
+      <tr><td>Find a Package</td><td>Search for a package and see its full history.</td></tr>
       <tr><td>Recipients</td><td>Maintain the address book and perform approved recipient assignments.</td></tr>
       <tr><td>Manifests</td><td>Create, verify, and reprint inbound or custody manifests.</td></tr>
       <tr><td>Reports</td><td>Create day, week, month, or custom-range PDF, HTML, or CSV reports.</td></tr>
-      <tr><td>Attention</td><td>Resolve conflicts, unreadable records, and pending retries.</td></tr>
+      <tr><td>Needs Attention</td><td>See warnings and the action you should take next.</td></tr>
+      <tr><td>Help</td><td>Choose a common task and go directly to the correct screen.</td></tr>
       <tr><td>Settings</td><td>Review operator, account, device, shared-root, and scanner settings.</td></tr>
       <tr><td>Diagnostics</td><td>Provide support information or rebuild the local projection when directed.</td></tr>
     </tbody>
   </table>
 
   <h2>6. Scanner habits</h2>
+  <div class="note"><strong>Practice first:</strong> Open <strong>Help</strong> to practice receiving, releasing, finding, assigning, manifesting, reporting, and handling warnings. Practice uses the on-screen barcode <code>CTDEMO100001</code> and never writes to the real package records.</div>
   <ul>
     <li>Keep the cursor in the scan field and scan one barcode at a time.</li>
     <li>Wait for the on-screen accepted, duplicate, or error result.</li>
@@ -89,8 +91,8 @@
   <table>
     <thead><tr><th>What you see</th><th>What to do</th></tr></thead>
     <tbody>
-      <tr><td>Duplicate or already released</td><td>Stop. Check Package History and the physical label. Do not create a replacement record to hide the warning.</td></tr>
-      <tr><td>Pending retry</td><td>Keep the app open and OneDrive available. Use Attention to retry when instructed.</td></tr>
+      <tr><td>Duplicate or already released</td><td>Stop. Use Find a Package and check the physical label. Do not create a replacement record to hide the warning.</td></tr>
+      <tr><td>Pending retry</td><td>Keep the app open and OneDrive available. Use Needs Attention to try again when instructed.</td></tr>
       <tr><td>Conflict or unreadable event</td><td>Stop the affected transaction and contact the designated supervisor or support contact.</td></tr>
       <tr><td>Shared folder unavailable</td><td>Do not continue custody-changing work. Restore the approved shared location first.</td></tr>
       <tr><td>Wrong recipient or package</td><td>Do not hand over the package. Follow the local correction/escalation SOP; never edit ledger files.</td></tr>
@@ -100,7 +102,7 @@
   <h2>8. End-of-session check</h2>
   <ol>
     <li>Reconcile physical packages, screen totals, and any required manifest.</li>
-    <li>Confirm there are no unresolved items in <strong>Attention</strong>.</li>
+    <li>Confirm there are no unresolved items in <strong>Needs Attention</strong>.</li>
     <li>Save or print reports only to approved locations.</li>
     <li>Close the application normally and allow OneDrive to finish syncing.</li>
   </ol>

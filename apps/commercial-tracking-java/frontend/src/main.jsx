@@ -10,7 +10,6 @@ import {
 import LocalShippingRounded from '@mui/icons-material/LocalShippingRounded'
 import QrCodeScannerRounded from '@mui/icons-material/QrCodeScannerRounded'
 import Inventory2Rounded from '@mui/icons-material/Inventory2Rounded'
-import HistoryRounded from '@mui/icons-material/HistoryRounded'
 import PeopleAltRounded from '@mui/icons-material/PeopleAltRounded'
 import DescriptionRounded from '@mui/icons-material/DescriptionRounded'
 import AssessmentRounded from '@mui/icons-material/AssessmentRounded'
@@ -26,6 +25,7 @@ import MenuRounded from '@mui/icons-material/MenuRounded'
 import LogoutRounded from '@mui/icons-material/LogoutRounded'
 import EditRounded from '@mui/icons-material/EditRounded'
 import FolderSharedRounded from '@mui/icons-material/FolderSharedRounded'
+import HelpOutlineRounded from '@mui/icons-material/HelpOutlineRounded'
 import { inboundEligible, custodyEligible, groupByRecipient } from './manifestEligibility.js'
 import '@fontsource/roboto/400.css'
 import '@fontsource/roboto/500.css'
@@ -36,25 +36,23 @@ import { formatDate, configureTimeFormat } from './format'
 import { parseLocations, serializeLocations, addLocation } from './locations'
 import { ScanStatus } from './ScanStatus'
 import { ScannerCapture, recommendScannerSettings } from './scannerCapture'
+import { WorkflowWalkthroughs } from './WorkflowWalkthroughs'
 
 const DRAWER = 248
 const locations = ['Main Receiving', 'Loading Dock', 'Mailroom', 'Warehouse']
 const nav = [
-  { section: 'OPERATIONS', items: [
+  { section: 'DAILY WORK', items: [
     ['receive', 'Receive Packages', <QrCodeScannerRounded />],
     ['release', 'Release Packages', <LocalShippingRounded />],
-    ['session', 'Current Session', <Inventory2Rounded />]
+    ['history', 'Find a Package', <SearchRounded />],
+    ['session', 'Today’s Work', <Inventory2Rounded />],
+    ['attention', 'Needs Attention', <WarningAmberRounded />]
   ]},
-  { section: 'ACCOUNTABILITY', items: [
-    ['history', 'Package History', <HistoryRounded />],
+  { section: 'MORE', items: [
     ['recipients', 'Recipients', <PeopleAltRounded />],
     ['manifests', 'Manifests', <DescriptionRounded />],
     ['reports', 'Reports', <AssessmentRounded />],
-    ['attention', 'Attention', <WarningAmberRounded />]
-  ]},
-  { section: 'ADMINISTRATION', items: [
-    ['settings', 'Settings', <SettingsRounded />],
-    ['diagnostics', 'Diagnostics', <TroubleshootRounded />]
+    ['help', 'Help', <HelpOutlineRounded />]
   ]}
 ]
 
@@ -167,7 +165,7 @@ function App() {
   const submitScan = async (mode, confirmed = false, duplicateAction = '') => {
     if (!scan.trim()) return
     setBusy(true)
-    setResult({ state: 'saving', heading: mode === 'Inbound' ? 'Saving package…' : 'Saving release…', message: 'Writing the accountability record.' })
+    setResult({ state: 'saving', heading: mode === 'Inbound' ? 'Saving package…' : 'Saving handoff…', message: 'Please wait for confirmation.' })
     try {
       const outboundContact = mode === 'Outbound' ? releaseRecipient : { name: '', department: '', contactInfo: '', notes: '' }
       const response = await api.scan({ raw: scan, mode, location, recipient: outboundContact.name, department: outboundContact.department, contactInfo: outboundContact.contactInfo, notes: outboundContact.notes, recipientBatchRelease: String(mode === 'Outbound' && !!outboundContact.name), confirmed: String(confirmed), duplicateAction, observedRevision: releaseCandidate?.revision ?? -1 })
@@ -281,7 +279,7 @@ function App() {
   const attentionCount = (state?.conflicts?.length || 0) + (state?.errors?.length || 0) + (state?.warnings?.length || 0) + (state?.attention?.length || 0)
   const unassigned = packages.filter(item => item.status === 'READY_FOR_PICKUP' && !item.recipient)
   const badges = { session: session.length, recipients: unassigned.length, attention: attentionCount }
-  const storage = attentionCount ? 'Attention needed' : state?.configured ? 'Submitted to shared folder' : 'Setup required'
+  const storage = attentionCount ? 'Needs attention' : state?.configured ? 'Shared folder ready' : 'Setup required'
   const title = nav.flatMap(group => group.items).find(item => item[0] === page)?.[1] || 'Commercial Tracking'
 
   if (!state) return <Box sx={{ display: 'grid', placeItems: 'center', height: '100vh' }}><CircularProgress aria-label="Loading Commercial Tracking" /></Box>
@@ -312,6 +310,7 @@ function App() {
       {page === 'recipients' && <RecipientWorkspace rows={unassigned} entries={state.addressBook || []} onAssign={targets => setDialog({ type: 'bulkRecipient', packages: targets })} onEdit={entry => setDialog({ type: 'addressBook', entry })} />}
       {page === 'manifests' && <ManifestWorkspace manifests={state.manifests || []} session={session} packages={packages} location={location} onFinalize={async payload => { try { const response = await api.manifest(payload); setToast(`Manifest finalized: ${response.manifestId}`); await refresh(true) } catch (error) { setToast(error.message) } }} onReprint={async manifestId => { try { const response = await api.reprintManifest({ manifestId }); setToast(response.message) } catch (error) { setToast(error.message) } }} />}
       {page === 'reports' && <ReportsWorkspace events={activity} packages={packages} onCreate={async payload => { try { const response = await api.report(payload); setToast(`${response.count} rows exported to ${response.csvFile}`) } catch (error) { setToast(error.message) } }} />}
+      {page === 'help' && <HelpWorkspace onNavigate={choosePage} />}
       {page === 'attention' && <AttentionWorkspace conflicts={state.conflicts} errors={state.errors} notices={[...(state.attention || []), ...(state.warnings || [])]} packages={packages} onResolve={item => setDialog({ type: 'conflict', package: item })} onRetry={async () => { const response = await api.retryPending(); setToast(response.message); await refresh(true) }} />}
       {page === 'settings' && <SettingsWorkspace state={state} onConfigure={() => setDialog({ type: 'setup' })} onRegisterIdentity={async displayName => { try { await api.registerIdentity({ displayName }); setToast('Windows account registration saved'); await refresh(true) } catch (error) { setToast(error.message) } }} onSaveScanner={async values => { try { await api.preferences(values); setToast('Scanner settings saved'); await refresh(true) } catch (error) { setToast(error.message) } }} onSaveShared={async values => { try { const response = await api.saveSharedSettings({ ...values, confirmed: 'true' }); setToast(response.message); await refresh(true) } catch (error) { setToast(error.message) } }} onRollbackShared={async () => { try { const response = await api.rollbackSharedSettings(); setToast(response.message); await refresh(true) } catch (error) { setToast(error.message) } }} />}
       {page === 'diagnostics' && <Diagnostics state={state} onRebuild={async () => { const response = await api.rebuildProjection(); setToast(response.message); await refresh(true) }} onExport={async () => { const response = await api.exportDiagnostics(); setToast(`${response.message} ${response.file}`) }} />}
@@ -504,9 +503,9 @@ function ScanWorkspace({ mode, state, scannerSettings, locations, location, setL
           <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={2} sx={{ mt: 1 }}>
             <Stack direction="row" alignItems="center" spacing={1}>
               {armed && <Box aria-hidden sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: 'success.main', animation: 'ctPulse 1.6s ease-in-out infinite' }} />}
-              <Typography id="scan-help" variant="caption" color="text.secondary">{armed ? 'Listening for scanner — or type a tracking number and press Enter.' : 'Scan a barcode, or type and press Enter. Focus returns here after each action.'}</Typography>
+              <Typography id="scan-help" variant="caption" color="text.secondary">{armed ? 'Ready for a scan. You can also type the tracking number and press Enter.' : 'Click the box to scan or type a tracking number.'}</Typography>
             </Stack>
-            <Button type="submit" variant="contained" disabled={!scan.trim() || busy || (!inbound && !releaseRecipient?.name?.trim())}>Process</Button>
+            <Button type="submit" variant="contained" disabled={!scan.trim() || busy || (!inbound && !releaseRecipient?.name?.trim())}>{inbound ? 'Record arrival' : 'Release package'}</Button>
           </Stack>
         </Box>
       </CardContent>
@@ -540,9 +539,9 @@ function SessionWorkspace({ rows, activity, selected, setSelected, onFinish }) {
   const [tab, setTab] = useState(0)
   const [query, setQuery] = useState('')
   const filtered = rows.filter(row => Object.values(row).some(value => String(value || '').toLowerCase().includes(query.toLowerCase())))
-  return <><PageHeader title="Current Session" instruction="Review one current-state row per package and finish the receiving batch." action={<Button variant="contained" onClick={onFinish} disabled={!rows.length}>Finish receiving session</Button>} />
+  return <><PageHeader title="Today’s Work" instruction="Check that this list matches the packages you handled before you finish." action={<Button variant="contained" onClick={onFinish} disabled={!rows.length}>Finish today’s work</Button>} />
     <TextField fullWidth value={query} onChange={event => setQuery(event.target.value)} placeholder="Search this session by tracking, carrier, recipient, location, status, or notes" InputProps={{ startAdornment: <SearchRounded color="action" sx={{ mr: 1 }} /> }} sx={{ mb: 2 }} />
-    <Card><Tabs value={tab} onChange={(_, value) => setTab(value)} sx={{ px: 2 }}><Tab label={`Packages (${rows.length})`} /><Tab label={`Session activity (${activity.length})`} /></Tabs><Divider />
+    <Card><Tabs value={tab} onChange={(_, value) => setTab(value)} sx={{ px: 2 }}><Tab label={`Packages (${rows.length})`} /><Tab label={`All actions (${activity.length})`} /></Tabs><Divider />
       {tab === 0 ? <PackageTable rows={filtered} selected={selected} onSelect={setSelected} /> : <ActivityTable rows={activity.filter(row => Object.values(row).some(value => String(value || '').toLowerCase().includes(query.toLowerCase())))} />}
     </Card></>
 }
@@ -560,7 +559,7 @@ function HistoryWorkspace({ rows, activity, selected, setSelected }) {
       && (!filters.to || recorded <= new Date(`${filters.to}T23:59:59.999`))
   })
   const update = (key, value) => setFilters(current => ({ ...current, [key]: value }))
-  return <><PageHeader title="Package History" instruction="Search projected package records and open the complete accountability detail." />
+  return <><PageHeader title="Find a Package" instruction="Search for a package, then select it to see where it is and what happened to it." />
     <Stack direction="row" spacing={1} sx={{ mb: 2 }}><TextField fullWidth value={query} onChange={event => setQuery(event.target.value)} placeholder="Search tracking, manifest, carrier, recipient, location, status, or notes" InputProps={{ startAdornment: <SearchRounded color="action" sx={{ mr: 1 }} /> }} /><Button onClick={() => setFiltersOpen(value => !value)}>Filters</Button></Stack>
     {filtersOpen && <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }}><TextField select label="Status" value={filters.status} onChange={event => update('status', event.target.value)} sx={{ minWidth: 170 }}><MenuItem value="">All</MenuItem>{['READY_FOR_PICKUP', 'PICKED_UP', 'VOIDED', 'CONFLICT'].map(value => <MenuItem key={value} value={value}>{value.replaceAll('_', ' ')}</MenuItem>)}</TextField><TextField select label="Location" value={filters.location} onChange={event => update('location', event.target.value)} sx={{ minWidth: 180 }}><MenuItem value="">All</MenuItem>{locations.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField><TextField label="Carrier" value={filters.carrier} onChange={event => update('carrier', event.target.value)} /><TextField type="date" label="From" InputLabelProps={{ shrink: true }} value={filters.from} onChange={event => update('from', event.target.value)} /><TextField type="date" label="To" InputLabelProps={{ shrink: true }} value={filters.to} onChange={event => update('to', event.target.value)} /></Stack>}
     <Card><PackageTable rows={filtered} selected={selected} onSelect={item => setSelected({ ...item, activity: activity.filter(event => event.trackingNumber === item.trackingNumber) })} /></Card></>
@@ -591,8 +590,8 @@ function PackageTable({ rows, selected, onSelect }) {
 function ActivityTable({ rows }) {
   const labels = { PACKAGE_RECEIVED: 'Received', RECIPIENT_ASSIGNED: 'Recipient assigned', PACKAGE_LOCATION_CHANGED: 'Location changed', PACKAGE_RELEASED: 'Released', PACKAGE_VOIDED: 'Voided' }
   if (!rows.length) return <EmptyState />
-  return <TableContainer><Table><TableHead><TableRow><TableCell>Recorded</TableCell><TableCell>Activity</TableCell><TableCell>Tracking number</TableCell><TableCell>Operator</TableCell><TableCell>Workstation</TableCell></TableRow></TableHead><TableBody>
-    {rows.map(row => <TableRow key={row.eventId}><TableCell title={row.occurredUtc}>{formatDate(row.occurredUtc)}</TableCell><TableCell>{labels[row.eventType] || row.eventType}</TableCell><TableCell className="ct-mono">{row.trackingNumber}</TableCell><TableCell>{row.actorDisplayName ? `${row.actorDisplayName} (${row.actor})` : row.actor}</TableCell><TableCell>{row.deviceId}</TableCell></TableRow>)}
+  return <TableContainer><Table><TableHead><TableRow><TableCell>When</TableCell><TableCell>What happened</TableCell><TableCell>Tracking number</TableCell><TableCell>Done by</TableCell></TableRow></TableHead><TableBody>
+    {rows.map(row => <TableRow key={row.eventId}><TableCell title={row.occurredUtc}>{formatDate(row.occurredUtc)}</TableCell><TableCell>{labels[row.eventType] || row.eventType}</TableCell><TableCell className="ct-mono">{row.trackingNumber}</TableCell><TableCell>{row.actorDisplayName || row.actor}</TableCell></TableRow>)}
   </TableBody></Table></TableContainer>
 }
 
@@ -742,10 +741,17 @@ function ReportsWorkspace({ onCreate, events, packages }) {
     {(() => { const options = { type, period: range.toLowerCase(), timeZone: zone, fromDate: customFrom, toDate: customTo, columns: columns.join('|'), groupBy, sortOrder, includeSummary, ...filters }; return <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><Button variant="contained" startIcon={<DescriptionRounded />} onClick={() => onCreate({ ...options, action: 'print', saveCopy: 'false' })}>Create DOCX</Button><Button onClick={() => onCreate({ ...options, action: 'csv', saveCopy: 'false' })}>Export CSV</Button><Button onClick={() => onCreate({ ...options, action: 'print', saveCopy: 'true' })}>Save copy to shared reports</Button></Stack> })()}</CardContent></Card></>
 }
 
+function HelpWorkspace({ onNavigate }) {
+  return <Box sx={{ maxWidth: 960, mx: 'auto' }}>
+    <PageHeader title="Practice Workflows" instruction="Learn each task with practice information before working with real packages." />
+    <WorkflowWalkthroughs onOpenLive={onNavigate} />
+  </Box>
+}
+
 function AttentionWorkspace({ conflicts = [], errors = [], notices = [], packages = [], onResolve, onRetry }) {
-  const items = [...notices.map(value => ['Synchronization, configuration, or timing attention', value]), ...conflicts.map(value => ['Package conflict', value]), ...errors.map(value => ['Malformed synchronized record', value])]
+  const items = [...notices.map(value => ['A saved change or shared-folder check needs attention', value]), ...conflicts.map(value => ['Two records disagree about this package', value]), ...errors.map(value => ['A package record could not be read', value])]
   const conflictPackage = value => packages.find(item => item.status === 'CONFLICT' && value.includes(item.trackingNumber))
-  return <><PageHeader title="Attention" instruction="Review issues that may require operator or supervisor action." />{items.length ? <Stack spacing={1.5}>{items.map(([title, value], index) => { const target = title === 'Package conflict' ? conflictPackage(value) : null; const retry = value.includes('locally durable'); return <Alert key={index} severity="warning" action={target ? <Button onClick={() => onResolve(target)}>Resolve…</Button> : retry ? <Button onClick={onRetry}>Retry safely</Button> : null}><Typography fontWeight={700}>{title}</Typography>{value}</Alert> })}</Stack> : <Alert severity="success">No work currently requires attention.</Alert>}</>
+  return <><PageHeader title="Needs Attention" instruction="Nothing here means your work is up to date. If a warning appears, read it before continuing." />{items.length ? <Stack spacing={1.5}>{items.map(([title, value], index) => { const target = conflicts.some(item => item === value) ? conflictPackage(value) : null; const retry = value.includes('locally durable'); return <Alert key={index} severity="warning" action={target ? <Button onClick={() => onResolve(target)}>Review</Button> : retry ? <Button onClick={onRetry}>Try again</Button> : null}><Typography fontWeight={700}>{title}</Typography>{value}</Alert> })}</Stack> : <Alert severity="success">Everything is up to date. No action is needed.</Alert>}</>
 }
 
 function SettingsWorkspace({ state, onConfigure, onRegisterIdentity, onSaveScanner, onSaveShared, onRollbackShared }) {
@@ -858,7 +864,7 @@ function ActionDialog({ dialog, state, locations, busy, onClose, onRegisterIdent
     setContact(dialog?.entry ? { name: dialog.entry.name || '', department: dialog.entry.department || '', contactInfo: dialog.entry.contactInfo || '', notes: dialog.entry.notes || '' } : { name: '', department: '', contactInfo: '', notes: '' })
   }, [dialog])
   if (!dialog) return null
-  if (dialog.type === 'menu') return <Dialog open onClose={onClose} maxWidth="xs" fullWidth><DialogTitle>Commercial Tracking</DialogTitle><DialogContent><List><ListItemButton onClick={() => { onNavigate('diagnostics'); onClose() }}><ListItemIcon><TroubleshootRounded /></ListItemIcon><ListItemText primary="Diagnostics" /></ListItemButton><ListItemButton onClick={() => api.shutdown().finally(() => window.close())}><ListItemIcon><LogoutRounded /></ListItemIcon><ListItemText primary="Exit application" /></ListItemButton></List></DialogContent></Dialog>
+  if (dialog.type === 'menu') return <Dialog open onClose={onClose} maxWidth="xs" fullWidth><DialogTitle>More options</DialogTitle><DialogContent><List><ListItemButton onClick={() => { onNavigate('help'); onClose() }}><ListItemIcon><HelpOutlineRounded /></ListItemIcon><ListItemText primary="Help" /></ListItemButton><ListItemButton onClick={() => { onNavigate('settings'); onClose() }}><ListItemIcon><SettingsRounded /></ListItemIcon><ListItemText primary="Settings" /></ListItemButton><ListItemButton onClick={() => { onNavigate('diagnostics'); onClose() }}><ListItemIcon><TroubleshootRounded /></ListItemIcon><ListItemText primary="Troubleshooting" /></ListItemButton><ListItemButton onClick={() => api.shutdown().finally(() => window.close())}><ListItemIcon><LogoutRounded /></ListItemIcon><ListItemText primary="Close app" /></ListItemButton></List></DialogContent></Dialog>
   if (dialog.type === 'identity') return <Dialog open maxWidth="sm" fullWidth><DialogTitle>Register signed-in operator</DialogTitle><DialogContent><Alert severity="info" sx={{ mb: 2 }}>Windows account <b>{state.actor}</b> was detected for this session. Enter the human-readable name that should accompany it in future audit records.</Alert><TextField autoFocus required fullWidth label="Your display name" value={value} onChange={event => setValue(event.target.value)} helperText="The Windows account remains the durable identity; this name makes reports and history readable." /></DialogContent><DialogActions><Button variant="contained" disabled={!value.trim() || busy} onClick={() => onRegisterIdentity(value)}>Register and continue</Button></DialogActions></Dialog>
   const data = {
     setup: ['Configure synchronized folder', 'Full folder path', 'Save workstation settings'],
