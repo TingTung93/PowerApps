@@ -27,13 +27,10 @@ public final class ReorderAdvisor {
 
     public static List<ReorderSuggestion> advise(Map<String, CatalogProduct> catalog, List<StockLine> stock,
             List<SupplyEvent> events, Instant now, Params params) {
-        Map<String, Integer> onHand = new HashMap<String, Integer>();
-        for (StockLine line : stock) {
-            if (!line.active) continue;
-            Integer current = onHand.get(line.gtin);
-            onHand.put(line.gtin, (current == null ? 0 : current) + line.quantity);
-        }
-        Map<String, Integer> pickedInWindow = pickedInWindow(events, now, params.windowDays);
+        List<DemandForecast> forecasts = DemandForecastService.compute(
+                catalog, stock, events, now, params);
+        Map<String, DemandForecast> forecastByGtin = new HashMap<String, DemandForecast>();
+        for (DemandForecast forecast : forecasts) forecastByGtin.put(forecast.gtin, forecast);
 
         List<ReorderSuggestion> out = new ArrayList<ReorderSuggestion>();
         for (CatalogProduct product : catalog.values()) {
@@ -41,25 +38,26 @@ public final class ReorderAdvisor {
             ReorderSuggestion s = new ReorderSuggestion();
             s.gtin = product.gtin;
             s.name = product.name;
-            s.onHand = onHand.containsKey(product.gtin) ? onHand.get(product.gtin) : 0;
             s.par = product.par;
 
-            Integer picked = pickedInWindow.get(product.gtin);
-            s.avgDailyUsage = picked == null ? 0.0 : (double) picked / params.windowDays;
+            DemandForecast forecast = forecastByGtin.get(product.gtin);
+            s.onHand = forecast == null ? 0 : forecast.usableOnHand;
+            s.avgDailyUsage = forecast == null ? 0.0 : forecast.weightedDailyUse;
+            copyForecast(s, forecast);
 
             if (product.hasPar()) {
                 s.parProvided = true;
                 s.needsReorder = s.onHand < product.par;
                 s.suggestedOrderQty = Math.max(0, product.par - s.onHand);
-            } else if (picked == null || picked == 0) {
+            } else if (forecast == null || forecast.weightedDailyUse <= 0) {
                 s.insufficientHistory = true;
             } else {
-                s.reorderPoint = (int) Math.ceil(s.avgDailyUsage * (params.leadDays + params.safetyDays));
+                s.reorderPoint = forecast.reorderPoint;
                 s.suggestedPar = s.reorderPoint;
                 s.needsReorder = s.onHand <= s.reorderPoint;
-                int target = (int) Math.ceil(s.avgDailyUsage * params.coverageDays);
-                s.suggestedOrderQty = Math.max(0, target - s.onHand);
+                s.suggestedOrderQty = forecast.suggestedOrderQuantity;
             }
+            s.explanation = explanation(forecast, s);
             s.estimatedCost = s.suggestedOrderQty * product.unitPrice;
             out.add(s);
         }
@@ -73,21 +71,33 @@ public final class ReorderAdvisor {
         return out;
     }
 
-    private static Map<String, Integer> pickedInWindow(List<SupplyEvent> events, Instant now, int windowDays) {
-        Instant windowStart = now.minusSeconds(windowDays * 86400L);
-        Map<String, Integer> picked = new HashMap<String, Integer>();
-        for (SupplyEvent e : events) {
-            if (!SupplyEvents.STOCK_PICKED.equals(e.eventType)) continue;
-            Instant occurred;
-            try { occurred = Instant.parse(e.occurredUtc); } catch (RuntimeException ex) { continue; }
-            if (occurred.isBefore(windowStart) || occurred.isAfter(now)) continue;
-            String gtin = e.payload(SupplyEvents.K_GTIN);
-            int qty;
-            try { qty = Integer.parseInt(e.payload(SupplyEvents.K_QUANTITY).trim()); }
-            catch (NumberFormatException ex) { qty = 0; }
-            Integer current = picked.get(gtin);
-            picked.put(gtin, (current == null ? 0 : current) + qty);
+    private static void copyForecast(ReorderSuggestion target, DemandForecast source) {
+        if (source == null) return;
+        target.daysOfSupply = source.daysOfSupply;
+        target.estimatedDepletionDate = source.estimatedDepletionDate;
+        target.suggestedReorderDate = source.suggestedReorderDate;
+        target.averageDaysBetweenReceipts = source.averageDaysBetweenReceipts;
+        target.medianDaysBetweenReceipts = source.medianDaysBetweenReceipts;
+        target.averageReceiptQuantity = source.averageReceiptQuantity;
+        target.confidence = source.confidence;
+        target.forecastModel = source.forecastModel;
+        target.expectedDemand = source.expectedDemand;
+        target.lowerDemandEstimate = source.lowerDemandEstimate;
+        target.upperDemandEstimate = source.upperDemandEstimate;
+        target.backtestError = source.backtestError;
+        target.fallbackUsed = source.fallbackUsed;
+        target.fallbackReason = source.fallbackReason;
+    }
+
+    private static String explanation(DemandForecast forecast, ReorderSuggestion suggestion) {
+        if (forecast == null || forecast.weightedDailyUse <= 0) {
+            return suggestion.onHand + " currently usable; more use history is needed.";
         }
-        return picked;
+        return "About " + Math.round(forecast.expectedDemand) + " expected during the planning period"
+                + " (likely " + Math.round(forecast.lowerDemandEstimate) + "–"
+                + Math.round(forecast.upperDemandEstimate) + "); " + forecast.usableOnHand
+                + " currently usable; order " + suggestion.suggestedOrderQty
+                + (forecast.suggestedReorderDate.length() == 0 ? " when needed."
+                        : " by " + forecast.suggestedReorderDate + ".");
     }
 }

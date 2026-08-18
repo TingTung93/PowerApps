@@ -1,5 +1,20 @@
 # Release Notes
 
+## 0.9.0-beta.1
+
+- Adds a fast, asynchronous SQLite projection database in each user's local application-data folder, keeping the
+  database away from OneDrive while retaining the shared inventory ledger as the source of record.
+- Publishes Power BI- and Power Automate-friendly inventory, activity, demand, forecast, and forecast-validation
+  exports with generation manifests and checksums.
+- Adds adaptive demand forecasting that compares weighted averages, exponential smoothing, Croston, and TSB using
+  rolling historical tests before selecting a model for each product.
+- Improves reorder suggestions with lead time, review periods, safety stock, uncertainty ranges, and plain-language
+  explanations while keeping recommendations advisory.
+- Separates true consumption from waste, damage, destruction, expiry, and corrections so projections reflect actual
+  demand and inventory reports preserve the reason for every change.
+- Adds database migrations, fingerprint reconciliation, bounded history, corruption recovery, graceful shutdown,
+  and detailed forecast-test records for support and audit review.
+
 ## 0.8.0-beta.2
 
 - Simplifies daily navigation and consolidates receiving, removing, and count correction into the scanner-led

@@ -5,6 +5,15 @@ folder as an immutable event store. Mirrors the original PowerApps inventory tra
 batch receiving, browse/search with expiry alerts, FDA GUDID-backed product registration, a
 management dashboard with PAR/consumption reorder alerts, and printable QR labels.
 
+Shared immutable events remain the synchronization and recovery source. Each signed-in Windows user gets a
+fast SQLite projection under that user's local application-data folder. Running the JAR or launcher directly
+from OneDrive does not put database, WAL, or lock files in the synchronized folder.
+
+The shared `exports` folder includes stable Power BI/dataflow dimensions, activity facts, current snapshots,
+adaptive demand forecasts and historical forecast accuracy,
+and reorder recommendations in addition to the existing Power Automate inventory ledgers. See
+`INVENTORY-ANALYTICS-PLAN.md` and `DATAVERSE-INVENTORY-SYNC.md` for the contracts.
+
 The default interface is a precompiled React/MUI app served by Java over a loopback-only HTTP
 endpoint; the SPA (React, MUI, fonts, QR generation) is embedded in the JAR. Workstations need only
 Java 8 and a browser. Node/npm are development-time tools only.

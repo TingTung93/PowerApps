@@ -13,4 +13,19 @@ public final class ReorderSuggestion {
     public double estimatedCost;
     public boolean needsReorder;
     public boolean insufficientHistory;
+    public double daysOfSupply;
+    public String estimatedDepletionDate = "";
+    public String suggestedReorderDate = "";
+    public double averageDaysBetweenReceipts;
+    public double medianDaysBetweenReceipts;
+    public double averageReceiptQuantity;
+    public String confidence = "LOW";
+    public String explanation = "";
+    public String forecastModel = "";
+    public double expectedDemand;
+    public double lowerDemandEstimate;
+    public double upperDemandEstimate;
+    public double backtestError;
+    public boolean fallbackUsed;
+    public String fallbackReason = "";
 }

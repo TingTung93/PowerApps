@@ -14,8 +14,22 @@ public final class ReorderAdvisorTest {
         parBelowTriggersReorder();
         consumptionDerivedWhenNoPar();
         insufficientHistoryWhenNoPicks();
+        unusableStockDoesNotSuppressParReorder();
         retiredProductsAreExcluded();
         System.out.println("ReorderAdvisorTest: PASS");
+    }
+
+    private static void unusableStockDoesNotSuppressParReorder() {
+        Map<String, CatalogProduct> catalog = catalogOf("g4", "Mask", 1.0, 10);
+        StockLine unavailable = activeLine("g4", 20);
+        unavailable.disposition = "QUARANTINED";
+        List<StockLine> stock = new ArrayList<StockLine>();
+        stock.add(unavailable);
+        ReorderSuggestion result = ReorderAdvisor.advise(catalog, stock,
+                new ArrayList<SupplyEvent>(), NOW, params()).get(0);
+        check(result.onHand == 0, "quarantined stock excluded");
+        check(result.needsReorder && result.suggestedOrderQty == 10,
+                "unusable stock cannot suppress reorder");
     }
 
     private static void parBelowTriggersReorder() {
@@ -36,17 +50,18 @@ public final class ReorderAdvisorTest {
         Map<String, CatalogProduct> catalog = catalogOf("g2", "Glove", 1.0, -1);
         List<StockLine> stock = new ArrayList<StockLine>();
         stock.add(activeLine("g2", 5));
-        // 90 units picked across the 90-day window => 1/day.
+        // A recent pick is weighted toward the 30-day consumption rate.
         List<SupplyEvent> events = new ArrayList<SupplyEvent>();
         events.add(SupplyEvents.stockPicked(ID, "2026-07-15T00:00:00Z", "g2", "L", "", 90));
         List<ReorderSuggestion> out = ReorderAdvisor.advise(catalog, stock, events, NOW, params());
         ReorderSuggestion s = out.get(0);
         check(!s.parProvided, "no par");
         check(!s.insufficientHistory, "has history");
-        check(Math.abs(s.avgDailyUsage - 1.0) < 1e-9, "avg=" + s.avgDailyUsage);
-        check(s.reorderPoint == 14, "rop=ceil(1*(7+7))=14, got " + s.reorderPoint);
-        check(s.needsReorder, "5<=14 reorder");
-        check(s.suggestedOrderQty == 23, "target ceil(1*28)=28 -5 =23, got " + s.suggestedOrderQty);
+        check(Math.abs(s.avgDailyUsage - 1.9) < 1e-9, "avg=" + s.avgDailyUsage);
+        check(s.reorderPoint == 27, "rop=ceil(1.9*(7+7))=27, got " + s.reorderPoint);
+        check(s.needsReorder, "5<=27 reorder");
+        check(s.suggestedOrderQty >= 49,
+                "uncertainty-aware quantity is at least the expected-demand quantity");
     }
 
     private static void insufficientHistoryWhenNoPicks() {

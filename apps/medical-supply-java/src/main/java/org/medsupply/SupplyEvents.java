@@ -134,8 +134,14 @@ public final class SupplyEvents {
 
     public static SupplyEvent stockPicked(Identity id, String nowIso, String gtin, String lot,
             String expirationIso, int quantity, boolean autoArchive) {
+        return stockPicked(id, nowIso, gtin, lot, expirationIso, quantity, autoArchive, "USED");
+    }
+
+    public static SupplyEvent stockPicked(Identity id, String nowIso, String gtin, String lot,
+            String expirationIso, int quantity, boolean autoArchive, String reason) {
         SupplyEvent e = stock(STOCK_PICKED, id, nowIso, gtin, lot, expirationIso);
         e.payload.put(K_QUANTITY, Integer.toString(quantity));
+        e.payload.put(K_REASON, nz(reason).length() == 0 ? "USED" : nz(reason));
         if (autoArchive) e.payload.put(K_AUTO_ARCHIVE, "true");
         return e;
     }

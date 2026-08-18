@@ -80,9 +80,17 @@ function New-AppRelease {
 
     Copy-Item -LiteralPath (Join-Path $dist $JarName) -Destination $workstation
     Copy-Item -LiteralPath (Join-Path $dist $LauncherName) -Destination $workstation
+    $runtimeLibraries = Join-Path $dist 'lib'
+    if (Test-Path -LiteralPath $runtimeLibraries) {
+        Copy-Item -LiteralPath $runtimeLibraries -Destination (Join-Path $workstation 'lib') -Recurse
+    }
     Copy-Item -LiteralPath (Join-Path $dist 'RELEASE_NOTES.md') -Destination $workstation
     Copy-Item -LiteralPath (Join-Path $dist 'END-USER-GUIDE.html') -Destination $workstation
     Copy-Item -LiteralPath (Join-Path $dist 'SOP-TEMPLATE.html') -Destination $workstation
+    $thirdPartyNotices = Join-Path $dist 'THIRD-PARTY-NOTICES.md'
+    if (Test-Path -LiteralPath $thirdPartyNotices) {
+        Copy-Item -LiteralPath $thirdPartyNotices -Destination $workstation
+    }
     $quickReference = Join-Path $dist 'QUICK-REFERENCE.html'
     if (Test-Path -LiteralPath $quickReference) { Copy-Item -LiteralPath $quickReference -Destination $workstation }
     Write-Utf8File (Join-Path $workstation 'START-HERE.txt') @(
@@ -106,7 +114,9 @@ function New-AppRelease {
     Write-Utf8File "$workstationZip.sha256" @("$hash  $([IO.Path]::GetFileName($workstationZip))")
     Copy-Item -LiteralPath $workstationZip, "$workstationZip.sha256" -Destination (Join-Path $deployment 'workstation-package')
     Copy-Item -LiteralPath (Join-Path $dist 'README.md'), (Join-Path $dist 'RELEASE_NOTES.md'), (Join-Path $dist 'END-USER-GUIDE.html'), (Join-Path $dist 'SOP-TEMPLATE.html') -Destination (Join-Path $deployment 'documentation')
-    foreach ($optionalDoc in @('QUICK-REFERENCE.html', 'DATAVERSE-INVENTORY-SYNC.md')) {
+    foreach ($optionalDoc in @('QUICK-REFERENCE.html', 'DATAVERSE-INVENTORY-SYNC.md',
+            'INVENTORY-ANALYTICS-PLAN.md', 'MACHINE-LEARNING-FORECASTING-PLAN.md',
+            'THIRD-PARTY-NOTICES.md')) {
         $source = Join-Path $dist $optionalDoc
         if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination (Join-Path $deployment 'documentation') }
     }

@@ -411,6 +411,26 @@ function usePagedRows(rows, defaultSize = 50) {
   }
 }
 
+const REMOVAL_REASONS = [
+  ['USED', 'Used'], ['WASTED', 'Wasted'], ['DAMAGED', 'Damaged'],
+  ['DESTROYED', 'Destroyed']
+]
+
+function RemovalReasonSelect({ value, onChange, size = 'small' }) {
+  return <FormControl size={size} sx={{ minWidth: 170 }}>
+    <InputLabel>Why removed?</InputLabel>
+    <Select label="Why removed?" value={value} onChange={event => onChange(event.target.value)}>
+      {REMOVAL_REASONS.map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
+    </Select>
+  </FormControl>
+}
+
+function removalAction(reason) {
+  const label = REMOVAL_REASONS.find(([key]) => key === reason)?.[1] || 'Removal'
+  return reason === 'USED' ? { button: 'Confirm use', past: 'USED' }
+    : { button: `Record ${label.toLowerCase()}`, past: label.toUpperCase() }
+}
+
 function FolderPrompt({ run }) {
   const chooseFolder = () => run(async () => {
     const result = await api.chooseFolder()
@@ -560,6 +580,7 @@ function Scan({ state, refresh, setToast }) {
   const [preview, setPreview] = useState(null)
   const [metadata, setMetadata] = useState({ name: '', manufacturer: '', category: '' })
   const [stockAction, setStockAction] = useState('')
+  const [removalReason, setRemovalReason] = useState('USED')
   const [fdaConfirmed, setFdaConfirmed] = useState(null)
   const [savedResult, setSavedResult] = useState(null)
   const [status, setStatus] = useState({ severity: 'info', text: 'Ready to scan' })
@@ -583,7 +604,7 @@ function Scan({ state, refresh, setToast }) {
   const reset = () => {
     api.assembleUdi({ sessionKey: 'receive', cancel: 'true' }).catch(() => {})
     setCapture(''); setPrimary(''); setCombined(''); setPreview(null)
-    setMetadata({ name: '', manufacturer: '', category: '' }); setStockAction(''); setFdaConfirmed(null)
+    setMetadata({ name: '', manufacturer: '', category: '' }); setStockAction(''); setRemovalReason('USED'); setFdaConfirmed(null)
     setQty(String(scanner.scannerDefaultQuantity || 1)); focusScanner()
   }
   const activeLine = preview && (state.stock || []).find(line => line.active && line.gtin === preview.gtin
@@ -627,8 +648,9 @@ function Scan({ state, refresh, setToast }) {
         await api.receive({ raw: combined || activeLine.barcode, quantity: qty, force: 'true' })
         setStatus({ severity: 'success', text: `RECEIVED ${qty} — ${activeLine.name || activeLine.gtin} · ${activeLine.quantity + amount} now in stock` })
       } else if (stockAction === 'remove') {
-        await api.pick({ gtin: activeLine.gtin, lot: activeLine.lot || '', expirationIso: activeLine.expirationIso || '', quantity: qty })
-        setStatus({ severity: 'success', text: `REMOVED ${qty} — ${activeLine.name || activeLine.gtin} · ${activeLine.quantity - amount} left in stock` })
+        await api.pick({ gtin: activeLine.gtin, lot: activeLine.lot || '',
+          expirationIso: activeLine.expirationIso || '', quantity: qty, reason: removalReason })
+        setStatus({ severity: 'success', text: `${removalAction(removalReason).past} ${qty} — ${activeLine.name || activeLine.gtin} · ${activeLine.quantity - amount} left in stock` })
       } else {
         await api.adjust({ gtin: activeLine.gtin, lot: activeLine.lot || '', expirationIso: activeLine.expirationIso || '', quantity: qty })
         setStatus({ severity: 'success', text: `COUNT CORRECTED — ${activeLine.name || activeLine.gtin} · ${amount} now in stock` })
@@ -748,9 +770,11 @@ function Scan({ state, refresh, setToast }) {
             <TextField autoFocus type="number" value={qty} onChange={e => setQty(e.target.value)} sx={{ width: 180 }}
               label={stockAction === 'receive' ? 'Amount received' : stockAction === 'remove' ? 'Amount removed' : 'New total count'}
               inputProps={{ min: stockAction === 'correct' ? 0 : 1, max: stockAction === 'remove' ? activeLine.quantity : undefined }} />
+            {stockAction === 'remove' && <RemovalReasonSelect value={removalReason} onChange={setRemovalReason} />}
             <Button size="large" variant="contained" disabled={busy || Number(qty) < (stockAction === 'correct' ? 0 : 1)
               || (stockAction === 'remove' && Number(qty) > activeLine.quantity)} onClick={changeExistingStock}>
-              {stockAction === 'receive' ? 'Confirm receipt' : stockAction === 'remove' ? 'Confirm removal' : 'Save corrected count'}
+              {stockAction === 'receive' ? 'Confirm receipt' : stockAction === 'remove'
+                ? removalAction(removalReason).button : 'Save corrected count'}
             </Button>
           </Stack>}
         </CardContent></Card>}
@@ -768,6 +792,7 @@ function Scan({ state, refresh, setToast }) {
 
 function Issue({ state, refresh, setToast }) {
   const [scan, setScan] = useState(''); const [line, setLine] = useState(null); const [qty, setQty] = useState('1')
+  const [removalReason, setRemovalReason] = useState('USED')
   const [status, setStatus] = useState({ severity: 'info', text: 'Ready to scan stock label or paper-ledger QR' })
   const ref = useRef(null); const active = (state.stock || []).filter(row => row.active && row.quantity > 0)
   useEffect(() => {
@@ -791,8 +816,9 @@ function Issue({ state, refresh, setToast }) {
   }
   const issue = async () => {
     try {
-      await api.pick({ gtin: line.gtin, lot: line.lot || '', expirationIso: line.expirationIso || '', quantity: qty })
-      setStatus({ severity: 'success', text: `ISSUED ${qty} — ${line.name || line.gtin} · Lot ${line.lot || 'not recorded'} · ${line.quantity - Number(qty)} remaining` }); setLine(null); setScan(''); setQty('1'); focus()
+      await api.pick({ gtin: line.gtin, lot: line.lot || '', expirationIso: line.expirationIso || '',
+        quantity: qty, reason: removalReason })
+      setStatus({ severity: 'success', text: `${removalAction(removalReason).past} ${qty} — ${line.name || line.gtin} · Lot ${line.lot || 'not recorded'} · ${line.quantity - Number(qty)} remaining` }); setLine(null); setScan(''); setQty('1'); setRemovalReason('USED'); focus()
       await refresh()
     } catch (e) { setStatus({ severity: 'error', text: `NOT ISSUED — ${e.message}` }); setToast(e.message, 'error') }
   }
@@ -807,7 +833,9 @@ function Issue({ state, refresh, setToast }) {
           {fefo?.itemKey === line.itemKey ? <Chip size="small" color="success" label="Recommended: earliest expiration" sx={{ mt: 1 }} />
             : <Alert severity="warning" sx={{ mt: 1 }}>Earlier eligible lot {fefo?.lot || 'without a lot'} expires {fefo?.expirationIso || 'without a date'}. Confirm the physical label; this app will not substitute it.</Alert>}</Box>
         <TextField label="Quantity" type="number" value={qty} inputProps={{ min: 1, max: line.quantity }} onChange={e => setQty(e.target.value)} sx={{ width: 130 }} />
-        <Button variant="contained" size="large" disabled={Number(qty) < 1 || Number(qty) > line.quantity} onClick={issue}>Confirm issue</Button>
+        <RemovalReasonSelect value={removalReason} onChange={setRemovalReason} />
+        <Button variant="contained" size="large" disabled={Number(qty) < 1 || Number(qty) > line.quantity}
+          onClick={issue}>{removalAction(removalReason).button}</Button>
         <Button onClick={() => { setLine(null); setScan(''); focus() }}>Cancel</Button>
       </Stack>}
     </CardContent></Card></Stack>
@@ -1068,6 +1096,7 @@ function Inventory({ state, run }) {
   const [action, setAction] = useState(null)
   const [actionValue, setActionValue] = useState('')
   const [actionDisposition, setActionDisposition] = useState('QUARANTINED')
+  const [actionRemovalReason, setActionRemovalReason] = useState('USED')
   const [showInactive, setShowInactive] = useState(false)
   const [selected, setSelected] = useState(null)
   const [history, setHistory] = useState([])
@@ -1098,13 +1127,16 @@ function Inventory({ state, run }) {
   const { pageRows: inventoryRows, pager: inventoryPager } = usePagedRows(rows)
   const beginAction = (type, line) => {
     setAction({ type, line })
+    setActionRemovalReason('USED')
     setActionValue(type === 'adjust' ? String(line.quantity) : type === 'pick' ? '1' : '')
   }
   const submitAction = async () => {
     const { type, line } = action
     const payload = { gtin: line.gtin, lot: line.lot, expirationIso: line.expirationIso }
     let succeeded = false
-    if (type === 'pick') succeeded = await run(() => api.pick({ ...payload, quantity: actionValue }), 'Picked')
+    if (type === 'pick') succeeded = await run(() => api.pick({
+      ...payload, quantity: actionValue, reason: actionRemovalReason
+    }), removalAction(actionRemovalReason).past)
     if (type === 'adjust') succeeded = await run(() => api.adjust({ ...payload, quantity: actionValue }), 'Adjusted')
     if (type === 'archive') succeeded = await run(() => api.archive({ ...payload, reason: actionValue }), 'Archived')
     if (type === 'disposition') succeeded = await run(() => api.disposition({ ...payload,
@@ -1167,8 +1199,11 @@ function Inventory({ state, run }) {
         <Select value={actionDisposition} label="Use status" onChange={e => setActionDisposition(e.target.value)}>
           {['AVAILABLE','QUARANTINED','RECALLED','EXPIRED','DAMAGED','PENDING_REVIEW','ISSUED_CONSUMED','WASTED','DESTROYED','ARCHIVED'].map(value =>
             <MenuItem key={value} value={value}>{value.replaceAll('_', ' ')}</MenuItem>)}</Select></FormControl>}
+      {action?.type === 'pick' && <Box sx={{ mb: 2 }}>
+        <RemovalReasonSelect value={actionRemovalReason} onChange={setActionRemovalReason} size="medium" />
+      </Box>}
       <TextField autoFocus fullWidth type={['archive','disposition'].includes(action?.type) ? 'text' : 'number'}
-        label={action?.type === 'archive' ? 'Archive reason' : action?.type === 'disposition' ? 'Required reason' : action?.type === 'pick' ? 'Quantity to pick' : 'New quantity'}
+        label={action?.type === 'archive' ? 'Archive reason' : action?.type === 'disposition' ? 'Required reason' : action?.type === 'pick' ? 'Quantity removed' : 'New quantity'}
         inputProps={action?.type === 'pick' ? { min: 1, max: action?.line.quantity } : { min: 0 }}
         value={actionValue} onChange={e => setActionValue(e.target.value)} /></DialogContent>
       <DialogActions><Button onClick={() => setAction(null)}>Cancel</Button>
@@ -1427,7 +1462,9 @@ function Management({ state, run, setView }) {
           <TableCell align="right">Order qty</TableCell><TableCell>Basis</TableCell>
           <TableCell align="right">Est. cost</TableCell></TableRow></TableHead>
           <TableBody>{reorderRows.map(item => <TableRow key={item.gtin}>
-            <TableCell>{item.name || item.gtin}</TableCell><TableCell>{item.gtin}</TableCell>
+            <TableCell><Typography variant="body2" fontWeight={600}>{item.name || item.gtin}</Typography>
+              <Typography variant="caption" color="text.secondary">{item.explanation}</Typography></TableCell>
+            <TableCell>{item.gtin}</TableCell>
             <TableCell align="right">{item.onHand}</TableCell>
             <TableCell align="right">{item.parProvided ? item.par : item.suggestedPar}</TableCell>
             <TableCell align="right"><Chip color="warning" size="small" label={item.suggestedOrderQty} /></TableCell>
@@ -1569,14 +1606,25 @@ function IntegrationAdmin({ state, run }) {
   return <Stack spacing={2}><PageHeader title="Integration status"
     description="Check whether the inventory files are ready for your team's reporting system." />
     <Alert severity={integration.status === 'EXTERNALLY_REPORTED_SUCCESS' ? 'success' : 'info'}>{status}</Alert>
-    <Card><CardContent><Typography variant="h6" gutterBottom>Shared inventory files</Typography>
+    <Alert severity={integration.localDatabaseWarning ? 'warning' : 'success'}>
+      {integration.localDatabaseWarning
+        ? 'Local search needs attention and will retry after inventory refreshes. Shared inventory work can continue.'
+        : integration.localDatabaseUpdating ? 'Updating local search…' : 'Inventory data is ready.'}
+      {integration.localDatabaseWarning && <details><summary>Show technical details</summary>
+        {integration.localDatabaseWarning}</details>}
+    </Alert>
+    <Card><CardContent><Typography variant="h6" gutterBottom>Reporting files</Typography>
+      <Typography variant="body2" sx={{ mb: 2 }}>These files are ready for your team’s reports.</Typography>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: 2 }}>
         {[['Active inventory', integration.activeRows, integration.activePath], ['Inactive inventory', integration.inactiveRows, integration.inactivePath],
           ['Routine history', integration.historyRows, integration.historyPath]].map(([label, count, path]) =>
           <Box key={label}><Typography variant="caption" color="text.secondary">{label}</Typography>
             <Typography variant="h5">{count ?? '—'} rows</Typography><Typography variant="caption" sx={{ wordBreak: 'break-all' }}>{path}</Typography></Box>)}
-      </Box><Divider sx={{ my: 2 }} /><Typography variant="body2">File check number: <code>{integration.checksum || 'Unavailable'}</code></Typography>
-      <Typography variant="body2">Most recent inventory change: {integration.maximumEventUtc || 'None'}</Typography>
+      </Box><Divider sx={{ my: 2 }} /><Typography variant="body2">Most recent inventory change: {integration.maximumEventUtc || 'None'}</Typography>
+      <details><summary>Support details</summary>
+        <Typography variant="body2">File check number: <code>{integration.checksum || 'Unavailable'}</code></Typography>
+        <Typography variant="body2">Reporting records: {integration.activityRows ?? '—'} changes · {integration.reorderRows ?? '—'} reorder suggestions</Typography>
+      </details>
       <Button sx={{ mt: 2 }} variant="contained" onClick={() => run(() => api.republish(), 'Inventory files refreshed')}>Refresh inventory files</Button>
     </CardContent></Card></Stack>
 }

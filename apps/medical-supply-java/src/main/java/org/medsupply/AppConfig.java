@@ -58,7 +58,7 @@ public final class AppConfig {
         config.actor = defaultActor();
         config.gudidEnabled = !"false".equals(Json.str(values, "gudidEnabled"));
         config.gudidEndpoint = orDefault(Json.str(values, "gudidEndpoint"), config.gudidEndpoint);
-        config.reorderWindowDays = intOr(values, "reorderWindowDays", 90, 7, 365);
+        config.reorderWindowDays = intOr(values, "reorderWindowDays", 90, 30, 365);
         config.reorderLeadDays = intOr(values, "reorderLeadDays", 7, 0, 120);
         config.reorderSafetyDays = intOr(values, "reorderSafetyDays", 7, 0, 120);
         config.reorderCoverageDays = intOr(values, "reorderCoverageDays", 28, 1, 365);

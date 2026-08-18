@@ -35,6 +35,7 @@ public final class InventoryLedgerWriter {
         public int historyRows;
         public String checksum = "";
         public String maximumEventUtc = "";
+        public AnalyticsExportWriter.Result analytics;
     }
 
     /** Backward-compatible test/helper entry point. */
@@ -44,6 +45,13 @@ public final class InventoryLedgerWriter {
 
     public Publication write(Path sharedRoot, List<StockLine> stock, List<SupplyEvent> events,
             int retentionDays, int entriesPerLot, boolean complete) throws IOException {
+        return write(sharedRoot, stock, events, retentionDays, entriesPerLot, complete,
+                new ReorderAdvisor.Params(90, 7, 7, 28));
+    }
+
+    public Publication write(Path sharedRoot, List<StockLine> stock, List<SupplyEvent> events,
+            int retentionDays, int entriesPerLot, boolean complete,
+            ReorderAdvisor.Params forecastParams) throws IOException {
         Path directory = sharedRoot.resolve("exports");
         Files.createDirectories(directory);
         Publication result = new Publication();
@@ -59,7 +67,7 @@ public final class InventoryLedgerWriter {
         StringBuilder inactive = new StringBuilder(header);
         for (StockLine row : rows) {
             String csv = stockRow(row);
-            if (row.active && "AVAILABLE".equals(row.disposition) && row.quantity > 0) {
+            if (StockAvailability.usable(row, Instant.now())) {
                 active.append(csv); result.activeRows++;
             } else { inactive.append(csv); result.inactiveRows++; }
         }
@@ -79,21 +87,48 @@ public final class InventoryLedgerWriter {
         result.checksum = sha256(activeBytes);
         for (SupplyEvent event : events)
             if (event.occurredUtc.compareTo(result.maximumEventUtc) > 0) result.maximumEventUtc = event.occurredUtc;
+        String generation = UUID.randomUUID().toString();
+        Map<String, Object> incomplete = new LinkedHashMap<String, Object>();
+        incomplete.put("schemaVersion", Integer.valueOf(2));
+        incomplete.put("generationId", generation);
+        incomplete.put("complete", Boolean.FALSE);
+        incomplete.put("publishedUtc", Instant.now().toString());
+        publish(result.manifest,
+                (Json.write(incomplete) + "\n").getBytes(StandardCharsets.UTF_8));
         publish(result.active, activeBytes);
         publish(result.inactive, inactiveBytes);
         publish(result.history, historyBytes);
 
+        Projection projection = Projection.replay(events);
+        result.analytics = new AnalyticsExportWriter().write(
+                sharedRoot, projection, events, Instant.now(), forecastParams,
+                retentionDays, entriesPerLot);
+
         Map<String, Object> manifest = new LinkedHashMap<String, Object>();
-        manifest.put("schemaVersion", Integer.valueOf(1));
+        manifest.put("schemaVersion", Integer.valueOf(2));
+        manifest.put("generationId", generation);
         manifest.put("complete", Boolean.valueOf(complete));
         manifest.put("publishedUtc", Instant.now().toString());
         manifest.put("activeRows", Integer.valueOf(result.activeRows));
         manifest.put("inactiveRows", Integer.valueOf(result.inactiveRows));
         manifest.put("historyRows", Integer.valueOf(result.historyRows));
         manifest.put("activeChecksumSha256", result.checksum);
+        manifest.put("inactiveChecksumSha256", sha256(inactiveBytes));
+        manifest.put("historyChecksumSha256", sha256(historyBytes));
         manifest.put("maximumSourceEventUtc", result.maximumEventUtc);
         manifest.put("historyRetentionDays", Integer.valueOf(retentionDays));
         manifest.put("historyEntriesPerLot", Integer.valueOf(Math.max(1, Math.min(50, entriesPerLot))));
+        manifest.put("analyticsChecksumsSha256", result.analytics.checksums);
+        manifest.put("productRows", Integer.valueOf(result.analytics.products));
+        manifest.put("lotRows", Integer.valueOf(result.analytics.lots));
+        manifest.put("activityRows", Integer.valueOf(result.analytics.activities));
+        manifest.put("snapshotRows", Integer.valueOf(result.analytics.snapshotRows));
+            manifest.put("reorderRecommendationRows",
+                    Integer.valueOf(result.analytics.recommendations));
+            manifest.put("forecastRows", Integer.valueOf(result.analytics.forecasts));
+            manifest.put("forecastBacktestRows", Integer.valueOf(result.analytics.backtests));
+            manifest.put("modelPackageVersion", AdaptiveForecastEngine.PACKAGE_VERSION);
+            manifest.put("forecastPolicyVersion", AdaptiveForecastEngine.POLICY_VERSION);
         publish(result.manifest, (Json.write(manifest) + "\n").getBytes(StandardCharsets.UTF_8));
         return result;
     }
@@ -118,13 +153,14 @@ public final class InventoryLedgerWriter {
             String key = event.payload(SupplyEvents.K_ITEM_KEY);
             if (key.length() == 0) continue;
             int before = balances.containsKey(key) ? balances.get(key).intValue() : 0;
-            int quantity = parseInt(event.payload(SupplyEvents.K_QUANTITY), 0);
-            int after = before;
+            int after = InventoryBalanceReducer.after(event, before);
             String change = "";
-            if (SupplyEvents.STOCK_RECEIVED.equals(event.eventType)) { after += quantity; change = "+" + quantity; }
-            else if (SupplyEvents.STOCK_PICKED.equals(event.eventType)) { after -= quantity; change = "-" + quantity; }
+            int quantity = InventoryBalanceReducer.quantity(event.payload(SupplyEvents.K_QUANTITY));
+            if (SupplyEvents.STOCK_RECEIVED.equals(event.eventType)) change = "+" + quantity;
+            else if (SupplyEvents.STOCK_PICKED.equals(event.eventType)) change = "-" + quantity;
             else if (SupplyEvents.STOCK_ADJUSTED.equals(event.eventType)
-                    || SupplyEvents.STOCK_CORRECTED.equals(event.eventType)) { after = quantity; change = "=" + quantity; }
+                    || SupplyEvents.STOCK_CORRECTED.equals(event.eventType)) change = "=" + quantity;
+            else if (SupplyEvents.STOCK_VOIDED.equals(event.eventType)) change = "-" + before;
             balances.put(key, Integer.valueOf(after));
             try { if (Instant.parse(event.occurredUtc).isBefore(cutoff)) continue; }
             catch (Exception ignored) { }

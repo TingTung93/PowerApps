@@ -15,6 +15,33 @@ Teams-synchronized folder. The Dataverse table and Power Automate flow must be c
 owned, and monitored separately by someone with the required Microsoft 365 permissions. The medical
 supply application continues to operate when that downstream integration is absent or unavailable.
 
+## Power BI, dataflow, and analytics tables
+
+Medical Supply also publishes a connector-neutral star-schema set in the same `exports` folder:
+
+- `dim-products.csv`
+- `dim-lots.csv`
+- `fact-inventory-activity.csv`
+- `fact-demand-forecast.csv`
+- `fact-forecast-backtest.csv`
+- `snapshot-current-inventory.csv`
+- `fact-reorder-recommendations.csv`
+- `analytics-manifest.json`
+
+Power BI and dataflows should use these tables instead of interpreting application JSON. Inventory activity
+separates consumption, receipts, losses, and corrections so waste and count corrections do not inflate demand.
+Reorder recommendations include 7/30/90-day use, weighted daily use, days of supply, estimated depletion,
+receipt intervals, suggested reorder date and quantity, and confidence.
+
+Power BI and dataflows must ingest these stable filenames through a staged query or flow that performs the
+same manifest generation and checksum verification described below. Directly refreshing several CSV files
+without that verification can observe files from different publication generations.
+
+Dataverse and Microsoft Lists can continue using `active-inventory.csv`, or use the snapshot table when an
+explicit snapshot timestamp and product relationship are needed. Keys are stable SHA-256 strings, dates are ISO
+format and timestamps are UTC. Each file is replaced atomically. The manifest is first marked incomplete,
+then marked complete with a generation ID and checksums after every file in the set has been replaced.
+
 ## Dataverse table
 
 Create a `Medical Supply Inventory` table with these columns. Publisher prefixes are omitted.
@@ -42,9 +69,10 @@ Create a `Medical Supply Inventory` table with these columns. Publisher prefixes
 
 1. Trigger on modification of `exports/active-inventory.csv` in the OneDrive for Business account
    that owns the synchronized folder. Configure trigger concurrency to `1`.
-2. Read `exports/inventory-manifest.json` and continue only when `complete=true`. Retain its active
-   checksum and row count for reconciliation. Get the CSV content, parse RFC 4180 CSV (quoted commas
-   and escaped quotes must be supported), and validate the exact header before processing rows.
+2. Read `exports/inventory-manifest.json` and continue only when `complete=true`. Retain its generation,
+   active checksum, and row count. Get the CSV content, parse RFC 4180 CSV (quoted commas and escaped
+   quotes must be supported), and validate the exact header and checksum. Read the manifest again after
+   reading the CSV and continue only if it is still complete with the same generation and checksum.
 3. For each row, locate/upsert `Medical Supply Inventory` by the `inventory_key` alternate key.
 4. Before updating an existing row, compare `last_activity_utc`. Skip the incoming row if it is older
    than the Dataverse value. This prevents a workstation with a partially synchronized event set from

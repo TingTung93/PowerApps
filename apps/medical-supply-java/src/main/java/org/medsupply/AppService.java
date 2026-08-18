@@ -10,8 +10,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-public final class AppService {
+public final class AppService implements AutoCloseable {
     private final AppConfig config;
+    private final AsyncProjectionDatabase localDatabase;
     private GudidClient gudid;
     private EventStore store;
     private UserOnboardingLedger userLedger;
@@ -27,6 +28,7 @@ public final class AppService {
 
     public AppService(AppConfig config, GudidClient gudid) {
         this.config = config;
+        this.localDatabase = new AsyncProjectionDatabase(config.localRoot, config.actor);
         this.gudid = gudid;
         if (config.sharedRoot != null && Files.isDirectory(config.sharedRoot)) {
             try { openStore(config.sharedRoot); } catch (IOException ignored) { }
@@ -72,6 +74,9 @@ public final class AppService {
         events.addAll(loaded.events);
         errors.addAll(loaded.errors);
         projection = Projection.replay(events);
+        localDatabase.synchronize(events, projection,
+                new ReorderAdvisor.Params(config.reorderWindowDays, config.reorderLeadDays,
+                        config.reorderSafetyDays, config.reorderCoverageDays));
         historyRetentionDays = 730;
         historyEntriesPerLot = 50;
         for (SupplyEvent event : events) if (SupplyEvents.SHARED_CONFIG_UPDATED.equals(event.eventType)) {
@@ -86,7 +91,9 @@ public final class AppService {
         inventoryLedgerWarning = "";
         if (errors.isEmpty()) try {
             publication = new InventoryLedgerWriter().write(store.getSharedRoot(), projection.stock(), events,
-                    historyRetentionDays, historyEntriesPerLot, true);
+                    historyRetentionDays, historyEntriesPerLot, true,
+                    new ReorderAdvisor.Params(config.reorderWindowDays, config.reorderLeadDays,
+                            config.reorderSafetyDays, config.reorderCoverageDays));
             new CheckpointWriter().write(store.getSharedRoot(), events, projection);
             if (store.pendingCount() == 0) new HistoryBundleWriter().writeClosedMonths(
                     store.getSharedRoot(), events, Instant.now());
@@ -153,6 +160,9 @@ public final class AppService {
         reload();
         Map<String, Object> value = new LinkedHashMap<String, Object>();
         value.put("configured", Boolean.valueOf(store != null));
+        value.put("localDatabasePath", localDatabase.path().toString());
+        value.put("localDatabaseUpdating", Boolean.valueOf(localDatabase.updating()));
+        value.put("localDatabaseWarning", localDatabase.warning());
         value.put("sharedRoot", config.sharedRoot == null ? "" : config.sharedRoot.toString());
         value.put("deviceId", config.deviceId);
         value.put("actor", config.actor);
@@ -269,7 +279,7 @@ public final class AppService {
             throws IOException {
         String deviceId = requiredSetting(values, "deviceId");
         boolean gudidEnabled = Boolean.parseBoolean(setting(values, "gudidEnabled", "true"));
-        int reorderWindowDays = intSetting(values, "reorderWindowDays", 7, 365);
+        int reorderWindowDays = intSetting(values, "reorderWindowDays", 30, 365);
         int reorderLeadDays = intSetting(values, "reorderLeadDays", 0, 120);
         int reorderSafetyDays = intSetting(values, "reorderSafetyDays", 0, 120);
         int reorderCoverageDays = intSetting(values, "reorderCoverageDays", 1, 365);
@@ -407,6 +417,20 @@ public final class AppService {
             row.put("estimatedCost", Double.valueOf(s.estimatedCost));
             row.put("needsReorder", Boolean.valueOf(s.needsReorder));
             row.put("insufficientHistory", Boolean.valueOf(s.insufficientHistory));
+            row.put("daysOfSupply", Double.valueOf(s.daysOfSupply));
+            row.put("estimatedDepletionDate", s.estimatedDepletionDate);
+            row.put("suggestedReorderDate", s.suggestedReorderDate);
+            row.put("averageDaysBetweenReceipts",
+                    Double.valueOf(s.averageDaysBetweenReceipts));
+            row.put("confidence", s.confidence);
+            row.put("explanation", s.explanation);
+            row.put("forecastModel", s.forecastModel);
+            row.put("expectedDemand", Double.valueOf(s.expectedDemand));
+            row.put("lowerDemandEstimate", Double.valueOf(s.lowerDemandEstimate));
+            row.put("upperDemandEstimate", Double.valueOf(s.upperDemandEstimate));
+            row.put("backtestError", Double.valueOf(s.backtestError));
+            row.put("fallbackUsed", Boolean.valueOf(s.fallbackUsed));
+            row.put("fallbackReason", s.fallbackReason);
             rows.add(row);
         }
         return rows;
@@ -566,6 +590,11 @@ public final class AppService {
 
     public synchronized Map<String, Object> pick(String gtin, String lot,
             String expirationIso, int quantity) throws IOException {
+        return pick(gtin, lot, expirationIso, quantity, "USED");
+    }
+
+    public synchronized Map<String, Object> pick(String gtin, String lot,
+            String expirationIso, int quantity, String reason) throws IOException {
         requireConfigured();
         reload();
         requireCompleteTrail();
@@ -575,10 +604,20 @@ public final class AppService {
         if (quantity > line.quantity)
             throw new BadRequest("You entered " + quantity + ", but only " + line.quantity + " are in stock.");
         boolean queued = appendEvent(SupplyEvents.stockPicked(identity(), nowIso(), gtin, lot, expirationIso,
-                quantity, quantity == line.quantity));
+                quantity, quantity == line.quantity, removalReason(reason)));
         reload();
         return ok("Removed " + quantity + " from stock.", queued);
     }
+
+    private static String removalReason(String value) {
+        try {
+            return RemovalReason.parse(value).name();
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequest(ex.getMessage());
+        }
+    }
+
+    @Override public void close() { localDatabase.close(); }
 
     private void requireCompleteTrail() {
         if (!errors.isEmpty() || (store != null && store.pendingCount() > 0))
@@ -865,10 +904,26 @@ public final class AppService {
         value.put("activePath", root.resolve(InventoryLedgerWriter.RELATIVE_PATH).toString());
         value.put("inactivePath", root.resolve(InventoryLedgerWriter.INACTIVE_RELATIVE_PATH).toString());
         value.put("historyPath", root.resolve(InventoryLedgerWriter.HISTORY_RELATIVE_PATH).toString());
+        value.put("productsPath", root.resolve(AnalyticsExportWriter.PRODUCTS).toString());
+        value.put("lotsPath", root.resolve(AnalyticsExportWriter.LOTS).toString());
+        value.put("activityPath", root.resolve(AnalyticsExportWriter.ACTIVITY).toString());
+        value.put("snapshotPath", root.resolve(AnalyticsExportWriter.SNAPSHOT).toString());
+        value.put("reorderPath", root.resolve(AnalyticsExportWriter.REORDER).toString());
+        value.put("forecastPath", root.resolve(AnalyticsExportWriter.FORECAST).toString());
+        value.put("backtestPath", root.resolve(AnalyticsExportWriter.BACKTEST).toString());
         if (publication != null) {
             value.put("activeRows", Integer.valueOf(publication.activeRows));
             value.put("inactiveRows", Integer.valueOf(publication.inactiveRows));
             value.put("historyRows", Integer.valueOf(publication.historyRows));
+            if (publication.analytics != null) {
+                value.put("productRows", Integer.valueOf(publication.analytics.products));
+                value.put("lotRows", Integer.valueOf(publication.analytics.lots));
+                value.put("activityRows", Integer.valueOf(publication.analytics.activities));
+                value.put("snapshotRows", Integer.valueOf(publication.analytics.snapshotRows));
+                value.put("reorderRows", Integer.valueOf(publication.analytics.recommendations));
+                value.put("forecastRows", Integer.valueOf(publication.analytics.forecasts));
+                value.put("backtestRows", Integer.valueOf(publication.analytics.backtests));
+            }
             value.put("checksum", publication.checksum);
             value.put("maximumEventUtc", publication.maximumEventUtc);
             value.put("status", "PUBLISHED_LOCALLY");

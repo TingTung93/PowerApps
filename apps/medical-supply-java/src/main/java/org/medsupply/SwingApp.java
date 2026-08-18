@@ -16,6 +16,8 @@ import javax.swing.table.DefaultTableModel;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.GridLayout;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.time.Instant;
 
 public final class SwingApp extends JFrame {
@@ -25,6 +27,7 @@ public final class SwingApp extends JFrame {
     private final JTextField qty = new JTextField("1", 4);
     private final JLabel status = new JLabel("Select a synchronized folder to begin.");
     private final JLabel kpis = new JLabel(" ");
+    private final javax.swing.Timer refreshTimer;
     private final DefaultTableModel model =
             new DefaultTableModel(new Object[] {"Name", "GTIN", "Lot", "Expiration", "Qty"}, 0) {
                 public boolean isCellEditable(int r, int c) { return false; }
@@ -33,16 +36,23 @@ public final class SwingApp extends JFrame {
     private SwingApp(AppService service) {
         super("Medical Supply Tracking (classic)");
         this.service = service;
-        setDefaultCloseOperation(EXIT_ON_CLOSE);
+        setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         setMinimumSize(new Dimension(900, 600));
         setLocationRelativeTo(null);
         build();
         if (service.configured()) refresh();
-        javax.swing.Timer refreshTimer = new javax.swing.Timer(15000, event -> {
+        refreshTimer = new javax.swing.Timer(15000, event -> {
             if (service.configured()) refresh();
         });
         refreshTimer.setRepeats(true);
         refreshTimer.start();
+        addWindowListener(new WindowAdapter() {
+            @Override public void windowClosing(WindowEvent event) {
+                refreshTimer.stop();
+                service.close();
+                dispose();
+            }
+        });
     }
 
     public static void launch(AppService service) {

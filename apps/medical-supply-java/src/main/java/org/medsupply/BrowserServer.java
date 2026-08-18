@@ -106,6 +106,7 @@ public final class BrowserServer {
     public synchronized void stop() {
         if (server != null) server.stop(0);
         server = null;
+        service.close();
         JFrame window = controlWindow;
         controlWindow = null;
         if (window != null) {
@@ -171,7 +172,11 @@ public final class BrowserServer {
         if ("/api/onboarding/complete".equals(path))
             return service.completeWalkthrough("true".equalsIgnoreCase(value(body, "skipped", "false")));
         if ("/api/shutdown".equals(path)) {
-            new Thread(this::stop, "medsupply-shutdown").start();
+            new Thread(() -> {
+                try { Thread.sleep(100L); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+                stop();
+            }, "medsupply-shutdown").start();
             return message("Shutting down.");
         }
         if (!service.identityRegistered() && !"/api/choose-folder".equals(path))
@@ -211,7 +216,8 @@ public final class BrowserServer {
         }
         if ("/api/pick".equals(path)) {
             return service.pick(required(body, "gtin"), value(body, "lot", ""),
-                    value(body, "expirationIso", ""), intValue(body, "quantity", 1));
+                    value(body, "expirationIso", ""), intValue(body, "quantity", 1),
+                    required(body, "reason"));
         }
         if ("/api/adjust".equals(path)) {
             return service.adjust(required(body, "gtin"), value(body, "lot", ""),

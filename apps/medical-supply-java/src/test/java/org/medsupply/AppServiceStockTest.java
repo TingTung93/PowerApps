@@ -31,6 +31,10 @@ public final class AppServiceStockTest {
 
         svc.pick("00380740000010", "L1", "2026-11-30", 2);
         check(svc.stock().get(0).quantity == 3, "qty 3 after pick");
+        boolean invalidReason = false;
+        try { svc.pick("00380740000010", "L1", "2026-11-30", 1, "TYPO"); }
+        catch (AppService.BadRequest ex) { invalidReason = true; }
+        check(invalidReason, "unknown removal reason rejected");
 
         boolean overpick = false;
         try { svc.pick("00380740000010", "L1", "2026-11-30", 4); }
@@ -81,6 +85,7 @@ public final class AppServiceStockTest {
         boolean threw = false;
         try { svc.receive("nonsense", 1, false); } catch (AppService.BadRequest ex) { threw = true; }
         check(threw, "bad barcode rejected");
+        svc.close();
         System.out.println("AppServiceStockTest: PASS");
     }
 
