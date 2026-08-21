@@ -14,7 +14,12 @@ public final class ReportWriterTest {
         Path root = Files.createTempDirectory("commercial-report-test-");
         List<TrackingEvent> events = new ArrayList<TrackingEvent>();
         events.add(event("PACKAGE_RECEIVED", "2026-03-08T09:59:59Z", "=TRACKING", "Main Receiving"));
-        events.add(event("PACKAGE_RECEIVED", "2026-03-08T10:00:00Z", "+IN-RANGE", "Mailroom"));
+        TrackingEvent enhanced = event("PACKAGE_RECEIVED", "2026-03-08T10:00:00Z", "+IN-RANGE", "Mailroom");
+        enhanced.consigneeName = "Internal Lab";
+        enhanced.consigneeCompany = "North Clinic";
+        enhanced.consigneeAddress = "100 Main St";
+        enhanced.consigneePostalCode = "98101";
+        events.add(enhanced);
         events.add(event("PACKAGE_RELEASED", "2026-03-08T11:00:00Z", "OUTBOUND", "Mailroom"));
         Projection projection = new Projection();
         projection.replay(events);
@@ -25,6 +30,10 @@ public final class ReportWriterTest {
         String csv = new String(Files.readAllBytes(receiving.csv), StandardCharsets.UTF_8);
         check(csv.contains("' +IN-RANGE".replace(" ", "")), "spreadsheet-safe included row");
         check(!csv.contains("=TRACKING"), "exclusive lower boundary");
+        check(csv.contains("Label Recipient") && csv.contains("Internal Lab · North Clinic"),
+                "enhanced label recipient included");
+        check(csv.contains("Label Destination") && csv.contains("100 Main St, 98101"),
+                "enhanced label destination included");
         String html = new String(Files.readAllBytes(receiving.html), StandardCharsets.UTF_8);
         check(html.contains("Reporting Extract — not an audited manifest."), "extract label");
         check(html.contains("America/Los_Angeles"), "operational time zone");

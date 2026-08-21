@@ -1,16 +1,31 @@
 const token = window.__COMMERCIAL_TRACKING_TOKEN__
 
-async function request(path, options = {}) {
-  const response = await fetch(path, {
-    ...options,
-    cache: 'no-store',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Session-Token': token,
-      ...(options.headers || {})
+export async function request(path, options = {}) {
+  let response
+  try {
+    response = await fetch(path, {
+      ...options,
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Session-Token': token,
+        ...(options.headers || {})
+      }
+    })
+  } catch (error) {
+    throw new Error('Commercial Tracking is not responding. Check that the application is still running, then try again.', { cause: error })
+  }
+
+  const text = await response.text()
+  let body = {}
+  if (text) {
+    try {
+      body = JSON.parse(text)
+    } catch (_) {
+      if (!response.ok) throw new Error(`Request failed (${response.status}). The application returned an unreadable response.`)
+      throw new Error('The application returned an unreadable response. Refresh the page and try again.')
     }
-  })
-  const body = await response.json()
+  }
   if (!response.ok) throw new Error(body.message || `Request failed (${response.status})`)
   return body
 }

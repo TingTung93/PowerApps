@@ -123,6 +123,6 @@ export function recommendScannerSettings(samples) {
   const terminators = samples.map(sample => sample.terminator).filter(Boolean)
   const sameTerminator = terminators.length === 3 && terminators.every(value => value === terminators[0])
   const maxGap = Math.max(...samples.map(sample => sample.maxGapMs || 0))
-  if (sameTerminator) return { completionMode: 'terminator', terminator: terminators[0], idleDelayMs: Math.max(120, maxGap * 3) }
+  if (sameTerminator) return { completionMode: 'terminator', terminator: terminators[0], idleDelayMs: Math.min(2000, Math.max(120, maxGap * 3)) }
   return { completionMode: 'automatic', terminator: 'Enter', idleDelayMs: Math.min(1000, Math.max(120, maxGap * 3)) }
 }

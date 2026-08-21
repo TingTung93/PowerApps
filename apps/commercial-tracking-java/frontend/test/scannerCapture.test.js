@@ -78,5 +78,10 @@ assert.equal(recommendScannerSettings([
   { terminator: '', maxGapMs: 42 },
   { terminator: '', maxGapMs: 45 }
 ]).completionMode, 'automatic')
+assert.equal(recommendScannerSettings([
+  { terminator: 'Enter', maxGapMs: 900 },
+  { terminator: 'Enter', maxGapMs: 800 },
+  { terminator: 'Enter', maxGapMs: 850 }
+]).idleDelayMs, 2000, 'calibration recommendation respects the server maximum')
 
 console.log('ScannerCaptureTest: PASS')

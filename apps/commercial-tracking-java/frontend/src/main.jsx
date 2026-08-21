@@ -37,6 +37,8 @@ import { parseLocations, serializeLocations, addLocation } from './locations'
 import { ScanStatus } from './ScanStatus'
 import { ScannerCapture, recommendScannerSettings } from './scannerCapture'
 import { WorkflowWalkthroughs } from './WorkflowWalkthroughs'
+import { reportRange } from './reportRange'
+import { sameSettings, scannerDraft, sharedDraft, validateScanner, validateShared } from './settings'
 
 const DRAWER = 248
 const locations = ['Main Receiving', 'Loading Dock', 'Mailroom', 'Warehouse']
@@ -56,31 +58,9 @@ const nav = [
   ]}
 ]
 
-function reportRange(period, customFrom = '', customTo = '') {
-  const now = new Date()
-  let from
-  let to
-  if (period === 'Custom') {
-    const parse = value => { const [year, month, day] = value.split('-').map(Number); return new Date(year, month - 1, day) }
-    from = parse(customFrom)
-    to = parse(customTo)
-    to.setDate(to.getDate() + 1)
-  } else {
-    from = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-    if (period === 'Week') {
-      const mondayOffset = (from.getDay() + 6) % 7
-      from.setDate(from.getDate() - mondayOffset)
-    } else if (period === 'Month') from = new Date(now.getFullYear(), now.getMonth(), 1)
-    to = new Date(from)
-    if (period === 'Day') to.setDate(to.getDate() + 1)
-    if (period === 'Week') to.setDate(to.getDate() + 7)
-    if (period === 'Month') to.setMonth(to.getMonth() + 1)
-  }
-  return { fromUtc: from.toISOString(), toUtc: to.toISOString() }
-}
-
 function App() {
   const [state, setState] = useState(null)
+  const [loadError, setLoadError] = useState('')
   const [page, setPage] = useState('receive')
   const [mobileOpen, setMobileOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -95,6 +75,21 @@ function App() {
   const scanRef = useRef(null)
   const setupPrompted = useRef(false)
   const identityPrompted = useRef(false)
+  const mutationInFlight = useRef(false)
+
+  const runMutation = async action => {
+    if (mutationInFlight.current) return
+    mutationInFlight.current = true
+    setBusy(true)
+    try {
+      return await action()
+    } catch (error) {
+      setToast(error.message)
+    } finally {
+      mutationInFlight.current = false
+      setBusy(false)
+    }
+  }
 
   const refresh = useCallback(async (quiet = false) => {
     try {
@@ -102,8 +97,10 @@ function App() {
       const next = await api.state()
       configureTimeFormat(next?.sharedSettings?.timeFormat)
       setState(next)
+      setLoadError('')
     } catch (error) {
-      setResult({ state: 'error', heading: 'Package was not saved', message: error.message })
+      setLoadError(error.message)
+      if (!quiet) setToast(`Could not refresh: ${error.message}`)
     } finally {
       if (!quiet) setBusy(false)
     }
@@ -181,6 +178,10 @@ function App() {
         trackingNumber: response.trackingNumber || scan.trim(),
         carrier: response.carrier,
         recipient: response.recipient,
+        consigneeName: response.consigneeName,
+        consigneeCompany: response.consigneeCompany,
+        consigneeAddress: response.consigneeAddress,
+        consigneePostalCode: response.consigneePostalCode,
         occurredUtc: new Date().toISOString()
       })
       setScan('')
@@ -221,49 +222,37 @@ function App() {
     }
   }
 
-  const assign = async entry => {
+  const assign = entry => runMutation(async () => {
     const target = dialog?.package || selected
-    try {
-      await api.assignRecipient({ trackingNumber: target.trackingNumber, recipient: entry.name, ...entry })
-      setDialog(null); setToast('Recipient assigned'); await refresh(true)
-    } catch (error) { setToast(error.message) }
-  }
+    await api.assignRecipient({ trackingNumber: target.trackingNumber, recipient: entry.name, ...entry })
+    setDialog(null); setToast('Recipient assigned'); await refresh(true)
+  })
 
-  const bulkAssign = async (entry, targets) => {
-    try {
-      const response = await api.assignRecipients({ recipient: entry.name, trackingNumbers: targets.map(item => item.trackingNumber).join('|'), ...entry })
-      setDialog(null); setToast(response.message); await refresh(true)
-    } catch (error) { setToast(error.message) }
-  }
+  const bulkAssign = (entry, targets) => runMutation(async () => {
+    const response = await api.assignRecipients({ recipient: entry.name, trackingNumbers: targets.map(item => item.trackingNumber).join('|'), ...entry })
+    setDialog(null); setToast(response.message); await refresh(true)
+  })
 
-  const voidPackage = async reason => {
-    try {
-      await api.voidPackage({ trackingNumber: selected.trackingNumber, reason })
-      setDialog(null); setSelected(null); setToast('Package void recorded'); await refresh(true)
-    } catch (error) { setToast(error.message) }
-  }
+  const voidPackage = reason => runMutation(async () => {
+    await api.voidPackage({ trackingNumber: selected.trackingNumber, reason })
+    setDialog(null); setSelected(null); setToast('Package void recorded'); await refresh(true)
+  })
 
-  const correctPackage = async values => {
-    try {
-      await api.correctPackage({ trackingNumber: selected.trackingNumber, observedRevision: selected.revision, ...values })
-      setDialog(null); setSelected(null); setToast('Package correction recorded'); await refresh(true)
-    } catch (error) { setToast(error.message) }
-  }
+  const correctPackage = values => runMutation(async () => {
+    await api.correctPackage({ trackingNumber: selected.trackingNumber, observedRevision: selected.revision, ...values })
+    setDialog(null); setSelected(null); setToast('Package correction recorded'); await refresh(true)
+  })
 
-  const resolveConflict = async values => {
-    try {
-      await api.resolveConflict(values)
-      setDialog(null); setToast('Conflict resolution recorded'); await refresh(true)
-    } catch (error) { setToast(error.message) }
-  }
+  const resolveConflict = values => runMutation(async () => {
+    await api.resolveConflict(values)
+    setDialog(null); setToast('Conflict resolution recorded'); await refresh(true)
+  })
 
-  const finishSession = async (closeWithoutManifest = false) => {
-    try {
-      const response = await api.finishSession({ closeWithoutManifest: String(closeWithoutManifest) })
-      if (response.confirmationRequired) setDialog({ type: 'finish', count: response.unmanifestedCount })
-      else { setDialog(null); setSelected(null); setToast(response.message); await refresh(true) }
-    } catch (error) { setToast(error.message) }
-  }
+  const finishSession = (closeWithoutManifest = false) => runMutation(async () => {
+    const response = await api.finishSession({ closeWithoutManifest: String(closeWithoutManifest) })
+    if (response.confirmationRequired) setDialog({ type: 'finish', count: response.unmanifestedCount })
+    else { setDialog(null); setSelected(null); setToast(response.message); await refresh(true) }
+  })
 
   const packages = state?.packages || []
   const session = state?.session || []
@@ -282,7 +271,11 @@ function App() {
   const storage = attentionCount ? 'Needs attention' : state?.configured ? 'Shared folder ready' : 'Setup required'
   const title = nav.flatMap(group => group.items).find(item => item[0] === page)?.[1] || 'Commercial Tracking'
 
-  if (!state) return <Box sx={{ display: 'grid', placeItems: 'center', height: '100vh' }}><CircularProgress aria-label="Loading Commercial Tracking" /></Box>
+  if (!state) return <Box sx={{ display: 'grid', placeItems: 'center', minHeight: '100vh', p: 3 }}>
+    {loadError
+      ? <Card sx={{ maxWidth: 560 }}><CardContent><Alert severity="error" sx={{ mb: 2 }}>{loadError}</Alert><Typography sx={{ mb: 2 }}>Commercial Tracking could not load its current state. Check that the application window is still running.</Typography><Button variant="contained" disabled={busy} onClick={() => refresh()}>{busy ? 'Trying again…' : 'Try again'}</Button></CardContent></Card>
+      : <CircularProgress aria-label="Loading Commercial Tracking" />}
+  </Box>
   if (state.configured && (!state.identityRegistered || !state.walkthroughComplete))
     return <FirstRunOnboarding state={state} refresh={refresh} />
 
@@ -304,19 +297,19 @@ function App() {
     <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} sx={{ display: { md: 'none' }, '& .MuiDrawer-paper': { width: DRAWER } }}>{drawer}</Drawer>
     <Box component="main" sx={{ flexGrow: 1, minWidth: 0, mt: '64px', p: { xs: 2, lg: 3 } }}>
       {page === 'receive' && <ScanWorkspace mode="Inbound" state={state} scannerSettings={state.scannerSettings} locations={availableLocations} location={location} setLocation={value => { setLocation(value); api.preferences({ ...state.scannerSettings, deviceId: state.deviceId, defaultLocation: value }).then(() => refresh(true)).catch(error => setToast(error.message)) }} scan={scan} setScan={updateScanInput} result={result} busy={busy} scanRef={scanRef} submit={() => submitScan('Inbound')} recent={session} onAssign={item => setDialog({ type: 'recipient', package: item })} />}
-      {page === 'release' && <ScanWorkspace mode="Outbound" state={state} scannerSettings={state.scannerSettings} location={location} scan={scan} setScan={value => { updateScanInput(value); setReleaseCandidate(null) }} result={result} busy={busy} scanRef={scanRef} submit={() => submitScan('Outbound')} recent={packages.filter(item => item.status === 'PICKED_UP')} releaseRecipient={releaseRecipient} setReleaseRecipient={value => { setReleaseRecipient(value); setReleaseCandidate(null); setTimeout(() => scanRef.current?.focus(), 0) }} />}
+      {page === 'release' && <ScanWorkspace mode="Outbound" state={state} scannerSettings={state.scannerSettings} location={location} scan={scan} setScan={value => { updateScanInput(value); setReleaseCandidate(null) }} result={result} busy={busy} scanRef={scanRef} submit={lookupRelease} recent={packages.filter(item => item.status === 'PICKED_UP')} candidate={releaseCandidate} onConfirmRelease={() => submitScan('Outbound')} releaseRecipient={releaseRecipient} setReleaseRecipient={value => { setReleaseRecipient(value); setReleaseCandidate(null); setTimeout(() => scanRef.current?.focus(), 0) }} />}
       {page === 'session' && <SessionWorkspace rows={session} activity={state.sessionActivity || []} selected={selected} setSelected={item => setSelected(item ? { ...item, activity: activity.filter(event => event.trackingNumber === item.trackingNumber) } : null)} onFinish={() => finishSession(false)} />}
       {page === 'history' && <HistoryWorkspace rows={packages} activity={activity} selected={selected} setSelected={setSelected} />}
       {page === 'recipients' && <RecipientWorkspace rows={unassigned} entries={state.addressBook || []} onAssign={targets => setDialog({ type: 'bulkRecipient', packages: targets })} onEdit={entry => setDialog({ type: 'addressBook', entry })} />}
-      {page === 'manifests' && <ManifestWorkspace manifests={state.manifests || []} session={session} packages={packages} location={location} onFinalize={async payload => { try { const response = await api.manifest(payload); setToast(`Manifest finalized: ${response.manifestId}`); await refresh(true) } catch (error) { setToast(error.message) } }} onReprint={async manifestId => { try { const response = await api.reprintManifest({ manifestId }); setToast(response.message) } catch (error) { setToast(error.message) } }} />}
-      {page === 'reports' && <ReportsWorkspace events={activity} packages={packages} onCreate={async payload => { try { const response = await api.report(payload); setToast(`${response.count} rows exported to ${response.csvFile}`) } catch (error) { setToast(error.message) } }} />}
+      {page === 'manifests' && <ManifestWorkspace busy={busy} manifests={state.manifests || []} session={session} packages={packages} location={location} onFinalize={payload => runMutation(async () => { const response = await api.manifest(payload); setToast(`Manifest finalized: ${response.manifestId}`); await refresh(true) })} onReprint={manifestId => runMutation(async () => { const response = await api.reprintManifest({ manifestId }); setToast(response.message) })} />}
+      {page === 'reports' && <ReportsWorkspace busy={busy} events={activity} packages={packages} onCreate={payload => runMutation(async () => { const response = await api.report(payload); setToast(`${response.count} rows exported to ${response.csvFile}`) })} />}
       {page === 'help' && <HelpWorkspace onNavigate={choosePage} />}
-      {page === 'attention' && <AttentionWorkspace conflicts={state.conflicts} errors={state.errors} notices={[...(state.attention || []), ...(state.warnings || [])]} packages={packages} onResolve={item => setDialog({ type: 'conflict', package: item })} onRetry={async () => { const response = await api.retryPending(); setToast(response.message); await refresh(true) }} />}
-      {page === 'settings' && <SettingsWorkspace state={state} onConfigure={() => setDialog({ type: 'setup' })} onRegisterIdentity={async displayName => { try { await api.registerIdentity({ displayName }); setToast('Windows account registration saved'); await refresh(true) } catch (error) { setToast(error.message) } }} onSaveScanner={async values => { try { await api.preferences(values); setToast('Scanner settings saved'); await refresh(true) } catch (error) { setToast(error.message) } }} onSaveShared={async values => { try { const response = await api.saveSharedSettings({ ...values, confirmed: 'true' }); setToast(response.message); await refresh(true) } catch (error) { setToast(error.message) } }} onRollbackShared={async () => { try { const response = await api.rollbackSharedSettings(); setToast(response.message); await refresh(true) } catch (error) { setToast(error.message) } }} />}
-      {page === 'diagnostics' && <Diagnostics state={state} onRebuild={async () => { const response = await api.rebuildProjection(); setToast(response.message); await refresh(true) }} onExport={async () => { const response = await api.exportDiagnostics(); setToast(`${response.message} ${response.file}`) }} />}
+      {page === 'attention' && <AttentionWorkspace busy={busy} conflicts={state.conflicts} errors={state.errors} notices={[...(state.attention || []), ...(state.warnings || [])]} packages={packages} onResolve={item => setDialog({ type: 'conflict', package: item })} onRetry={() => runMutation(async () => { const response = await api.retryPending(); setToast(response.message); await refresh(true) })} />}
+      {page === 'settings' && <SettingsWorkspace busy={busy} state={state} onConfigure={() => setDialog({ type: 'setup' })} onRegisterIdentity={displayName => runMutation(async () => { await api.registerIdentity({ displayName }); setToast('Windows account registration saved'); await refresh(true) })} onSaveScanner={values => runMutation(async () => { await api.preferences(values); setToast('Scanner settings saved'); await refresh(true) })} onSaveShared={values => runMutation(async () => { const response = await api.saveSharedSettings({ ...values, confirmed: 'true' }); setToast(response.message); await refresh(true) })} onRollbackShared={() => runMutation(async () => { const response = await api.rollbackSharedSettings(); setToast(response.message); await refresh(true) })} />}
+      {page === 'diagnostics' && <Diagnostics busy={busy} state={state} onRebuild={() => runMutation(async () => { const response = await api.rebuildProjection(); setToast(response.message); await refresh(true) })} onExport={() => runMutation(async () => { const response = await api.exportDiagnostics(); setToast(`${response.message} ${response.file}`) })} />}
     </Box>
     {selected && <DetailPanel item={selected} onClose={() => setSelected(null)} onAssign={() => setDialog({ type: 'recipient' })} onCorrect={() => setDialog({ type: 'correction', package: selected })} onVoid={() => setDialog({ type: 'void' })} />}
-    <ActionDialog dialog={dialog} state={state} locations={availableLocations} busy={busy} onClose={() => setDialog(null)} onRegisterIdentity={async displayName => { try { await api.registerIdentity({ displayName }); setDialog(null); setToast('Windows account registered'); await refresh(true) } catch (error) { setToast(error.message) } }} onConfigure={configure} onConfirm={() => { setDialog(null); submitScan(dialog.mode, true) }} onDuplicate={action => { setDialog(null); submitScan('Inbound', false, action) }} onAssign={assign} onBulkAssign={bulkAssign} onSaveAddressBook={async entry => { try { await api.saveAddressBook(entry); setDialog(null); setToast('Address book entry saved'); await refresh(true) } catch (error) { setToast(error.message) } }} onCorrect={correctPackage} onResolve={resolveConflict} onVoid={voidPackage} onNavigate={choosePage} onFinishWithout={() => finishSession(true)} />
+    <ActionDialog dialog={dialog} state={state} locations={availableLocations} busy={busy} onClose={() => setDialog(null)} onRegisterIdentity={displayName => runMutation(async () => { await api.registerIdentity({ displayName }); setDialog(null); setToast('Windows account registered'); await refresh(true) })} onConfigure={configure} onConfirm={() => { setDialog(null); submitScan(dialog.mode, true) }} onDuplicate={action => { setDialog(null); submitScan('Inbound', false, action) }} onAssign={assign} onBulkAssign={bulkAssign} onSaveAddressBook={entry => runMutation(async () => { await api.saveAddressBook(entry); setDialog(null); setToast('Address book entry saved'); await refresh(true) })} onCorrect={correctPackage} onResolve={resolveConflict} onVoid={voidPackage} onNavigate={choosePage} onFinishWithout={() => finishSession(true)} />
     <Snackbar open={!!toast} autoHideDuration={4000} onClose={() => setToast('')} message={toast} />
   </Box>
 }
@@ -505,7 +498,7 @@ function ScanWorkspace({ mode, state, scannerSettings, locations, location, setL
               {armed && <Box aria-hidden sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: 'success.main', animation: 'ctPulse 1.6s ease-in-out infinite' }} />}
               <Typography id="scan-help" variant="caption" color="text.secondary">{armed ? 'Ready for a scan. You can also type the tracking number and press Enter.' : 'Click the box to scan or type a tracking number.'}</Typography>
             </Stack>
-            <Button type="submit" variant="contained" disabled={!scan.trim() || busy || (!inbound && !releaseRecipient?.name?.trim())}>{inbound ? 'Record arrival' : 'Release package'}</Button>
+            <Button type="submit" variant="contained" disabled={!scan.trim() || busy || (!inbound && !releaseRecipient?.name?.trim())}>{inbound ? 'Record arrival' : 'Find package'}</Button>
           </Stack>
         </Box>
       </CardContent>
@@ -514,7 +507,7 @@ function ScanWorkspace({ mode, state, scannerSettings, locations, location, setL
     {!inbound && candidate && <Card sx={{ mb: 2, borderColor: candidate.canRelease ? 'primary.main' : 'warning.main' }}><CardContent>
       <Typography variant="overline" color="text.secondary">Package verification</Typography>
       <Typography variant="h5" className="ct-mono" sx={{ mb: 2 }}>{candidate.trackingNumber}</Typography>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={4}><Detail label="Assign and release to" value={<Typography variant="h6">{candidate.recipient || 'Unassigned'}</Typography>} />{candidate.currentRecipient && candidate.currentRecipient !== candidate.recipient && <Detail label="Previously assigned" value={candidate.currentRecipient} />}<Detail label="Carrier" value={candidate.carrier} /><Detail label="Received location" value={candidate.location} /><Detail label="Status" value={<StatusChip status={candidate.status} />} /></Stack>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={4} useFlexGap flexWrap="wrap"><Detail label="Assign and release to" value={<Typography variant="h6">{candidate.recipient || 'Unassigned'}</Typography>} />{candidate.currentRecipient && candidate.currentRecipient !== candidate.recipient && <Detail label="Previously assigned" value={candidate.currentRecipient} />}{(candidate.consigneeName || candidate.consigneeCompany) && <Detail label="Label recipient" value={[candidate.consigneeName, candidate.consigneeCompany].filter(Boolean).join(' · ')} />}{candidate.consigneeAddress && <Detail label="Label destination" value={[candidate.consigneeAddress, candidate.consigneePostalCode].filter(Boolean).join(', ')} />}<Detail label="Carrier" value={candidate.carrier} /><Detail label="Received location" value={candidate.location} /><Detail label="Status" value={<StatusChip status={candidate.status} />} /></Stack>
       <Button variant="contained" size="large" sx={{ mt: 3 }} disabled={!candidate.canRelease || busy} onClick={onConfirmRelease}>Confirm assignment & release</Button>
     </CardContent></Card>}
     <Card variant="outlined"><CardContent>
@@ -530,7 +523,7 @@ function RecentRows({ rows, onAssign }) {
     <Typography variant="body2" color="text.secondary" sx={{ width: 76, flexShrink: 0 }}>{formatDate(row.lastEventUtc || row.occurredUtc, true)}</Typography>
     <Chip size="small" variant="outlined" label={row.carrier || 'Other'} sx={{ width: 76, flexShrink: 0 }} />
     <Typography className="ct-mono" sx={{ fontWeight: 700, flexGrow: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{row.trackingNumber}</Typography>
-    <Typography variant="body2" color={row.recipient ? 'text.primary' : 'text.secondary'}>{row.recipient || 'Unassigned'}</Typography>
+    <Box sx={{ minWidth: 140 }}><Typography variant="body2" color={row.recipient ? 'text.primary' : 'text.secondary'}>{row.recipient || 'Unassigned'}</Typography>{(row.consigneeName || row.consigneeCompany) && <Typography variant="caption" color="text.secondary">Label: {[row.consigneeName, row.consigneeCompany].filter(Boolean).join(' · ')}</Typography>}</Box>
     {onAssign && !row.recipient && <Button size="small" onClick={() => onAssign(row)}>Assign</Button>}
   </Stack>)}</Stack>
 }
@@ -550,6 +543,7 @@ function HistoryWorkspace({ rows, activity, selected, setSelected }) {
   const [query, setQuery] = useState('')
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [filters, setFilters] = useState({ status: '', location: '', carrier: '', from: '', to: '' })
+  const historyLocations = useMemo(() => [...new Set(rows.map(row => row.location).filter(Boolean))].sort(), [rows])
   const filtered = rows.filter(row => {
     const searched = Object.values(row).some(value => String(value || '').toLowerCase().includes(query.toLowerCase()))
     const recorded = new Date(row.lastEventUtc || 0)
@@ -561,7 +555,7 @@ function HistoryWorkspace({ rows, activity, selected, setSelected }) {
   const update = (key, value) => setFilters(current => ({ ...current, [key]: value }))
   return <><PageHeader title="Find a Package" instruction="Search for a package, then select it to see where it is and what happened to it." />
     <Stack direction="row" spacing={1} sx={{ mb: 2 }}><TextField fullWidth value={query} onChange={event => setQuery(event.target.value)} placeholder="Search tracking, manifest, carrier, recipient, location, status, or notes" InputProps={{ startAdornment: <SearchRounded color="action" sx={{ mr: 1 }} /> }} /><Button onClick={() => setFiltersOpen(value => !value)}>Filters</Button></Stack>
-    {filtersOpen && <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }}><TextField select label="Status" value={filters.status} onChange={event => update('status', event.target.value)} sx={{ minWidth: 170 }}><MenuItem value="">All</MenuItem>{['READY_FOR_PICKUP', 'PICKED_UP', 'VOIDED', 'CONFLICT'].map(value => <MenuItem key={value} value={value}>{value.replaceAll('_', ' ')}</MenuItem>)}</TextField><TextField select label="Location" value={filters.location} onChange={event => update('location', event.target.value)} sx={{ minWidth: 180 }}><MenuItem value="">All</MenuItem>{locations.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField><TextField label="Carrier" value={filters.carrier} onChange={event => update('carrier', event.target.value)} /><TextField type="date" label="From" InputLabelProps={{ shrink: true }} value={filters.from} onChange={event => update('from', event.target.value)} /><TextField type="date" label="To" InputLabelProps={{ shrink: true }} value={filters.to} onChange={event => update('to', event.target.value)} /></Stack>}
+    {filtersOpen && <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 2 }}><TextField select label="Status" value={filters.status} onChange={event => update('status', event.target.value)} sx={{ minWidth: 170 }}><MenuItem value="">All</MenuItem>{['READY_FOR_PICKUP', 'PICKED_UP', 'VOIDED', 'CONFLICT'].map(value => <MenuItem key={value} value={value}>{value.replaceAll('_', ' ')}</MenuItem>)}</TextField><TextField select label="Location" value={filters.location} onChange={event => update('location', event.target.value)} sx={{ minWidth: 180 }}><MenuItem value="">All</MenuItem>{historyLocations.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField><TextField label="Carrier" value={filters.carrier} onChange={event => update('carrier', event.target.value)} /><TextField type="date" label="From" InputLabelProps={{ shrink: true }} value={filters.from} onChange={event => update('from', event.target.value)} /><TextField type="date" label="To" InputLabelProps={{ shrink: true }} value={filters.to} onChange={event => update('to', event.target.value)} /></Stack>}
     <Card><PackageTable rows={filtered} selected={selected} onSelect={item => setSelected({ ...item, activity: activity.filter(event => event.trackingNumber === item.trackingNumber) })} /></Card></>
 }
 
@@ -571,9 +565,11 @@ function TableWorkspace({ title, instruction, rows, selected, setSelected, prima
 
 function RecipientWorkspace({ rows, entries, onAssign, onEdit }) {
   const [chosen, setChosen] = useState([])
+  const rowKey = rows.map(row => row.trackingNumber).join('|')
+  useEffect(() => setChosen(current => current.filter(item => rows.some(row => row.trackingNumber === item.trackingNumber))), [rowKey])
   const toggle = row => setChosen(current => current.some(item => item.trackingNumber === row.trackingNumber) ? current.filter(item => item.trackingNumber !== row.trackingNumber) : [...current, row])
   return <><PageHeader title="Recipients & address book" instruction="Assign waiting packages and maintain reusable department or recipient details." action={<Stack direction="row" spacing={1}><Button onClick={() => onEdit(null)}>New address book entry</Button><Button variant="contained" disabled={!chosen.length} onClick={() => onAssign(chosen)}>Review assignment ({chosen.length})</Button></Stack>} />
-    <Card>{rows.length ? <TableContainer><Table><TableHead><TableRow><TableCell padding="checkbox"><Checkbox aria-label="Select all packages" checked={chosen.length === rows.length} indeterminate={chosen.length > 0 && chosen.length < rows.length} onChange={event => setChosen(event.target.checked ? rows : [])} /></TableCell><TableCell>Received</TableCell><TableCell>Tracking number</TableCell><TableCell>Carrier</TableCell><TableCell>Location</TableCell></TableRow></TableHead><TableBody>{rows.map(row => <TableRow key={row.trackingNumber} hover><TableCell padding="checkbox"><Checkbox aria-label={`Select ${row.trackingNumber}`} checked={chosen.some(item => item.trackingNumber === row.trackingNumber)} onChange={() => toggle(row)} /></TableCell><TableCell>{formatDate(row.lastEventUtc)}</TableCell><TableCell className="ct-mono" sx={{ fontWeight: 700 }}>{row.trackingNumber}</TableCell><TableCell>{row.carrier}</TableCell><TableCell>{row.location}</TableCell></TableRow>)}</TableBody></Table></TableContainer> : <EmptyState />}</Card>
+    <Card>{rows.length ? <TableContainer><Table><TableHead><TableRow><TableCell padding="checkbox"><Checkbox aria-label="Select all packages" checked={chosen.length === rows.length} indeterminate={chosen.length > 0 && chosen.length < rows.length} onChange={event => setChosen(event.target.checked ? rows : [])} /></TableCell><TableCell>Received</TableCell><TableCell>Tracking number</TableCell><TableCell>Label recipient</TableCell><TableCell>Carrier</TableCell><TableCell>Location</TableCell></TableRow></TableHead><TableBody>{rows.map(row => <TableRow key={row.trackingNumber} hover><TableCell padding="checkbox"><Checkbox aria-label={`Select ${row.trackingNumber}`} checked={chosen.some(item => item.trackingNumber === row.trackingNumber)} onChange={() => toggle(row)} /></TableCell><TableCell>{formatDate(row.lastEventUtc)}</TableCell><TableCell className="ct-mono" sx={{ fontWeight: 700 }}>{row.trackingNumber}</TableCell><TableCell>{[row.consigneeName, row.consigneeCompany].filter(Boolean).join(' · ') || '—'}</TableCell><TableCell>{row.carrier}</TableCell><TableCell>{row.location}</TableCell></TableRow>)}</TableBody></Table></TableContainer> : <EmptyState />}</Card>
     <Typography variant="h5" sx={{ mt: 4, mb: 1.5 }}>Address book</Typography>
     <Card>{entries.length ? <TableContainer><Table><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Department</TableCell><TableCell>Contact info</TableCell><TableCell>Notes</TableCell><TableCell></TableCell></TableRow></TableHead><TableBody>{entries.map(entry => <TableRow key={entry.name}><TableCell sx={{ fontWeight: 600 }}>{entry.name}</TableCell><TableCell>{entry.department || '—'}</TableCell><TableCell>{entry.contactInfo || '—'}</TableCell><TableCell sx={{ maxWidth: 360, whiteSpace: 'pre-wrap' }}>{entry.notes || '—'}</TableCell><TableCell><Button size="small" onClick={() => onEdit(entry)}>Edit</Button></TableCell></TableRow>)}</TableBody></Table></TableContainer> : <EmptyState message="No saved recipients or departments yet. Assigning a package will add one automatically." />}</Card></>
 }
@@ -582,7 +578,7 @@ function PackageTable({ rows, selected, onSelect }) {
   if (!rows.length) return <EmptyState />
   return <TableContainer sx={{ maxHeight: 'calc(100vh - 220px)' }}><Table stickyHeader><TableHead><TableRow><TableCell>Received</TableCell><TableCell>Tracking number</TableCell><TableCell>Carrier</TableCell><TableCell>Location</TableCell><TableCell>Recipient</TableCell><TableCell>Status</TableCell></TableRow></TableHead><TableBody>
     {rows.map((row, index) => <TableRow hover tabIndex={0} key={`${row.trackingNumber}-${index}`} selected={selected?.trackingNumber === row.trackingNumber} onClick={() => onSelect(row)} onKeyDown={event => event.key === 'Enter' && onSelect(row)} sx={{ cursor: 'pointer' }}>
-      <TableCell>{formatDate(row.lastEventUtc || row.occurredUtc)}</TableCell><TableCell className="ct-mono" sx={{ fontWeight: 700 }}>{row.trackingNumber}</TableCell><TableCell>{row.carrier || 'Other'}</TableCell><TableCell>{row.location || '—'}</TableCell><TableCell>{row.recipient || 'Unassigned'}</TableCell><TableCell><StatusChip status={row.status} /></TableCell>
+      <TableCell>{formatDate(row.lastEventUtc || row.occurredUtc)}</TableCell><TableCell className="ct-mono" sx={{ fontWeight: 700 }}>{row.trackingNumber}</TableCell><TableCell>{row.carrier || 'Other'}</TableCell><TableCell>{row.location || '—'}</TableCell><TableCell><Typography variant="body2">{row.recipient || 'Unassigned'}</Typography>{(row.consigneeName || row.consigneeCompany) && <Typography variant="caption" color="text.secondary">Label: {[row.consigneeName, row.consigneeCompany].filter(Boolean).join(' · ')}</Typography>}</TableCell><TableCell><StatusChip status={row.status} /></TableCell>
     </TableRow>)}
   </TableBody></Table></TableContainer>
 }
@@ -637,7 +633,7 @@ function localDateToday() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 }
 
-function ManifestWorkspace({ manifests, packages, location, onFinalize, onReprint }) {
+function ManifestWorkspace({ busy, manifests, packages, location, onFinalize, onReprint }) {
   const [tab, setTab] = useState(0)
   const [type, setType] = useState('inbound')
   const [date, setDate] = useState(localDateToday)
@@ -656,7 +652,8 @@ function ManifestWorkspace({ manifests, packages, location, onFinalize, onReprin
     () => type === 'custody' ? groupByRecipient(eligible) : [{ recipient: '', items: eligible }],
     [type, eligible])
   const [chosen, setChosen] = useState([])
-  useEffect(() => setChosen(eligible), [type, date, manifestLocation, custodyRecipient, packages.length])
+  const eligibleKey = eligible.map(item => item.trackingNumber).join('|')
+  useEffect(() => setChosen(eligible), [type, date, manifestLocation, custodyRecipient, eligibleKey])
   const toggle = item => setChosen(current => current.some(value => value.trackingNumber === item.trackingNumber)
     ? current.filter(value => value.trackingNumber !== item.trackingNumber)
     : [...current, item])
@@ -682,7 +679,7 @@ function ManifestWorkspace({ manifests, packages, location, onFinalize, onReprin
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
           <FormControl sx={{ minWidth: 220 }}><InputLabel>Purpose</InputLabel><Select label="Purpose" value={type} onChange={event => setType(event.target.value)}><MenuItem value="inbound">Inbound receiving</MenuItem><MenuItem value="custody">Recipient custody</MenuItem></Select></FormControl>
           <TextField type="date" label="Received date" value={date} onChange={event => setDate(event.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 200 }} />
-          {type === 'inbound' && <FormControl sx={{ minWidth: 220 }}><InputLabel>Location</InputLabel><Select label="Location" value={manifestLocation} onChange={event => setManifestLocation(event.target.value)}><MenuItem value="">All locations</MenuItem>{locations.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Select></FormControl>}
+          {type === 'inbound' && <FormControl sx={{ minWidth: 220 }}><InputLabel>Location</InputLabel><Select label="Location" value={manifestLocation} onChange={event => setManifestLocation(event.target.value)}>{locations.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Select></FormControl>}
           {type === 'custody' && <FormControl sx={{ minWidth: 240 }}><InputLabel>Recipient</InputLabel><Select label="Recipient" value={custodyRecipient} onChange={event => setCustodyRecipient(event.target.value)}><MenuItem value="">All recipients</MenuItem>{custodyRecipients.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Select></FormControl>}
         </Stack>
         <Typography color="text.secondary" sx={{ my: 2 }}>Review exact membership before finalization. Finalization writes immutable audit events even if printing is canceled.</Typography>
@@ -694,13 +691,13 @@ function ManifestWorkspace({ manifests, packages, location, onFinalize, onReprin
         <Typography sx={{ my: 1 }}>{chosen.length} included · {Math.max(0, eligible.length - chosen.length)} excluded</Typography>
         <Typography variant="body2">Proposed manifest ID: <b>{manifestId}</b> · Prepared: {formatDate(new Date().toISOString())}</Typography>
         {chosen.length > 100 && <Alert severity="warning" sx={{ my: 2 }}>Audited manifests are limited to 100 packages. Split this selection.</Alert>}
-        <Button variant="contained" startIcon={<PrintRounded />} disabled={!chosen.length || chosen.length > 100} onClick={finalize} sx={{ mt: 1 }}>Finalize and open print view</Button>
+        <Button variant="contained" startIcon={<PrintRounded />} disabled={busy || !chosen.length || chosen.length > 100 || (type === 'inbound' && !manifestLocation)} onClick={finalize} sx={{ mt: 1 }}>{busy ? 'Finalizing…' : 'Finalize and open print view'}</Button>
       </CardContent>
       : manifests.length ? <TableContainer><Table><TableHead><TableRow><TableCell>Manifest ID</TableCell><TableCell>Type</TableCell><TableCell>Location/recipient</TableCell><TableCell>Prepared</TableCell><TableCell>Packages</TableCell><TableCell>Checksum</TableCell><TableCell></TableCell></TableRow></TableHead><TableBody>{manifests.map(item => <TableRow key={item.manifestId}><TableCell className="ct-mono" sx={{ fontWeight: 700 }}>{item.manifestId}</TableCell><TableCell>{item.type}</TableCell><TableCell>{item.location}</TableCell><TableCell>{formatDate(item.preparedUtc)}</TableCell><TableCell>{item.count}</TableCell><TableCell sx={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis' }} title={item.checksum}>{item.checksum || 'Pending'}</TableCell><TableCell><Button size="small" onClick={() => onReprint(item.manifestId)}>Reprint</Button></TableCell></TableRow>)}</TableBody></Table></TableContainer> : <EmptyState />}
     </Card></>
 }
 
-function ReportsWorkspace({ onCreate, events, packages }) {
+function ReportsWorkspace({ busy, onCreate, events, packages }) {
   const [type, setType] = useState('Receiving Activity')
   const [range, setRange] = useState('Day')
   const today = new Date().toISOString().slice(0, 10)
@@ -708,16 +705,24 @@ function ReportsWorkspace({ onCreate, events, packages }) {
   const [customTo, setCustomTo] = useState(today)
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const [bounds, setBounds] = useState(reportRange(range, customFrom, customTo))
+  const [rangeError, setRangeError] = useState('')
   const [filters, setFilters] = useState({ location: '', carrier: '', status: '', recipient: '' })
-  const reportColumns = [['time', 'Occurred time'], ['tracking', 'Tracking number'], ['carrier', 'Carrier'], ['recipient', 'Recipient'], ['location', 'Location'], ['status', 'Status'], ['manifest', 'Manifest ID'], ['actor', 'Operator (Windows account)'], ['device', 'Workstation']]
+  const reportColumns = [['time', 'Occurred time'], ['tracking', 'Tracking number'], ['carrier', 'Carrier'], ['recipient', 'Assigned recipient'], ['labelRecipient', 'Label recipient'], ['labelDestination', 'Label destination'], ['location', 'Location'], ['status', 'Status'], ['manifest', 'Manifest ID'], ['actor', 'Operator (Windows account)'], ['device', 'Workstation']]
   const [columns, setColumns] = useState(reportColumns.map(item => item[0]))
   const [groupBy, setGroupBy] = useState('location')
   const [sortOrder, setSortOrder] = useState('occurred-asc')
   const [includeSummary, setIncludeSummary] = useState('true')
   const updateFilter = (key, value) => setFilters(current => ({ ...current, [key]: value }))
   useEffect(() => {
+    const fallback = reportRange(range, customFrom, customTo)
+    if (!fallback) {
+      setRangeError('Choose a valid From and Through range. Through must be on or after From.')
+      return
+    }
+    setRangeError('')
     api.reportRange({ period: range.toLowerCase(), timeZone: zone, fromDate: customFrom, toDate: customTo })
-      .then(setBounds).catch(() => setBounds(reportRange(range, customFrom, customTo)))
+      .then(value => { setBounds(value); setRangeError('') })
+      .catch(() => setBounds(fallback))
   }, [range, zone, customFrom, customTo])
   const preview = useMemo(() => events.filter(event => {
     const packageState = packages.find(item => item.trackingNumber === event.trackingNumber) || {}
@@ -726,7 +731,8 @@ function ReportsWorkspace({ onCreate, events, packages }) {
       && (!filters.location || event.location === filters.location)
       && (!filters.carrier || event.carrier.toLowerCase() === filters.carrier.toLowerCase())
       && (!filters.status || packageState.status === filters.status)
-      && (!filters.recipient || (packageState.recipient || '').toLowerCase().includes(filters.recipient.toLowerCase()))
+      && (!filters.recipient || [packageState.recipient, packageState.consigneeName, packageState.consigneeCompany]
+        .some(value => (value || '').toLowerCase().includes(filters.recipient.toLowerCase())))
   }), [events, packages, type, bounds, filters])
   return <><PageHeader title="Reports" instruction="Create on-demand accountability extracts without changing package records." />
     <Alert severity="info" sx={{ mb: 2 }}>Reporting extract — creating or printing this list does not change package records.</Alert>
@@ -734,11 +740,11 @@ function ReportsWorkspace({ onCreate, events, packages }) {
       <FormControl sx={{ minWidth: 240 }}><InputLabel>Report type</InputLabel><Select label="Report type" value={type} onChange={event => setType(event.target.value)}><MenuItem value="Receiving Activity">Receiving Activity</MenuItem><MenuItem value="Outbound/Custody Activity">Outbound/Custody Activity</MenuItem></Select></FormControl>
       <FormControl sx={{ minWidth: 160 }}><InputLabel>Range</InputLabel><Select label="Range" value={range} onChange={event => setRange(event.target.value)}>{['Day', 'Week', 'Month', 'Custom'].map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Select></FormControl>
       {range === 'Custom' && <><TextField type="date" label="From" InputLabelProps={{ shrink: true }} value={customFrom} onChange={event => setCustomFrom(event.target.value)} /><TextField type="date" label="Through" InputLabelProps={{ shrink: true }} value={customTo} onChange={event => setCustomTo(event.target.value)} /></>}
-    </Stack><Typography color="text.secondary" sx={{ my: 3 }}>Operational time zone: {zone}<br />Inclusive start: {formatDate(bounds.fromUtc)} · Exclusive end: {formatDate(bounds.toUtc)}</Typography>
-    <Typography variant="subtitle2" sx={{ mb: 1 }}>Filters</Typography><Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 3 }}><TextField label="Location" value={filters.location} onChange={event => updateFilter('location', event.target.value)} /><TextField label="Carrier" value={filters.carrier} onChange={event => updateFilter('carrier', event.target.value)} /><TextField label="Status" value={filters.status} onChange={event => updateFilter('status', event.target.value)} /><TextField label="Recipient" value={filters.recipient} onChange={event => updateFilter('recipient', event.target.value)} /></Stack>
+    </Stack>{rangeError ? <Alert severity="error" sx={{ my: 2 }}>{rangeError}</Alert> : <Typography color="text.secondary" sx={{ my: 3 }}>Operational time zone: {zone}<br />Inclusive start: {formatDate(bounds.fromUtc)} · Exclusive end: {formatDate(bounds.toUtc)}</Typography>}
+    <Typography variant="subtitle2" sx={{ mb: 1 }}>Filters</Typography><Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 3 }}><TextField label="Location" value={filters.location} onChange={event => updateFilter('location', event.target.value)} /><TextField label="Carrier" value={filters.carrier} onChange={event => updateFilter('carrier', event.target.value)} /><TextField label="Status" value={filters.status} onChange={event => updateFilter('status', event.target.value)} /><TextField label="Assigned or label recipient" value={filters.recipient} onChange={event => updateFilter('recipient', event.target.value)} /></Stack>
     <Typography variant="subtitle2" sx={{ mb: 1 }}>Layout options</Typography><Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 3 }}><FormControl sx={{ minWidth: 260 }}><InputLabel>Visible columns</InputLabel><Select multiple label="Visible columns" value={columns} onChange={event => setColumns(event.target.value)} renderValue={selected => `${selected.length} columns`}>{reportColumns.map(([key, label]) => <MenuItem key={key} value={key}><Checkbox checked={columns.includes(key)} />{label}</MenuItem>)}</Select></FormControl><FormControl sx={{ minWidth: 170 }}><InputLabel>Group by</InputLabel><Select label="Group by" value={groupBy} onChange={event => setGroupBy(event.target.value)}><MenuItem value="location">Location</MenuItem><MenuItem value="recipient">Recipient</MenuItem><MenuItem value="none">No grouping</MenuItem></Select></FormControl><FormControl sx={{ minWidth: 180 }}><InputLabel>Sort</InputLabel><Select label="Sort" value={sortOrder} onChange={event => setSortOrder(event.target.value)}><MenuItem value="occurred-asc">Oldest first</MenuItem><MenuItem value="occurred-desc">Newest first</MenuItem></Select></FormControl><FormControl sx={{ minWidth: 170 }}><InputLabel>Summary totals</InputLabel><Select label="Summary totals" value={includeSummary} onChange={event => setIncludeSummary(event.target.value)}><MenuItem value="true">Include</MenuItem><MenuItem value="false">Omit</MenuItem></Select></FormControl></Stack>
     <Typography variant="h6">Preview · {preview.length} rows</Typography><TableContainer sx={{ maxHeight: 220, mb: 2 }}><Table size="small"><TableHead><TableRow><TableCell>Occurred</TableCell><TableCell>Tracking</TableCell><TableCell>Carrier</TableCell><TableCell>Location</TableCell></TableRow></TableHead><TableBody>{preview.slice(0, 10).map(event => <TableRow key={event.eventId}><TableCell>{formatDate(event.occurredUtc)}</TableCell><TableCell className="ct-mono">{event.trackingNumber}</TableCell><TableCell>{event.carrier}</TableCell><TableCell>{event.location}</TableCell></TableRow>)}</TableBody></Table></TableContainer>
-    {(() => { const options = { type, period: range.toLowerCase(), timeZone: zone, fromDate: customFrom, toDate: customTo, columns: columns.join('|'), groupBy, sortOrder, includeSummary, ...filters }; return <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><Button variant="contained" startIcon={<DescriptionRounded />} onClick={() => onCreate({ ...options, action: 'print', saveCopy: 'false' })}>Create DOCX</Button><Button onClick={() => onCreate({ ...options, action: 'csv', saveCopy: 'false' })}>Export CSV</Button><Button onClick={() => onCreate({ ...options, action: 'print', saveCopy: 'true' })}>Save copy to shared reports</Button></Stack> })()}</CardContent></Card></>
+    {(() => { const options = { type, period: range.toLowerCase(), timeZone: zone, fromDate: customFrom, toDate: customTo, columns: columns.join('|'), groupBy, sortOrder, includeSummary, ...filters }; return <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><Button disabled={busy || !!rangeError} variant="contained" startIcon={<DescriptionRounded />} onClick={() => onCreate({ ...options, action: 'print', saveCopy: 'false' })}>{busy ? 'Creating…' : 'Create DOCX'}</Button><Button disabled={busy || !!rangeError} onClick={() => onCreate({ ...options, action: 'csv', saveCopy: 'false' })}>Export CSV</Button><Button disabled={busy || !!rangeError} onClick={() => onCreate({ ...options, action: 'print', saveCopy: 'true' })}>Save copy to shared reports</Button></Stack> })()}</CardContent></Card></>
 }
 
 function HelpWorkspace({ onNavigate }) {
@@ -748,24 +754,32 @@ function HelpWorkspace({ onNavigate }) {
   </Box>
 }
 
-function AttentionWorkspace({ conflicts = [], errors = [], notices = [], packages = [], onResolve, onRetry }) {
+function AttentionWorkspace({ busy, conflicts = [], errors = [], notices = [], packages = [], onResolve, onRetry }) {
   const items = [...notices.map(value => ['A saved change or shared-folder check needs attention', value]), ...conflicts.map(value => ['Two records disagree about this package', value]), ...errors.map(value => ['A package record could not be read', value])]
   const conflictPackage = value => packages.find(item => item.status === 'CONFLICT' && value.includes(item.trackingNumber))
-  return <><PageHeader title="Needs Attention" instruction="Nothing here means your work is up to date. If a warning appears, read it before continuing." />{items.length ? <Stack spacing={1.5}>{items.map(([title, value], index) => { const target = conflicts.some(item => item === value) ? conflictPackage(value) : null; const retry = value.includes('locally durable'); return <Alert key={index} severity="warning" action={target ? <Button onClick={() => onResolve(target)}>Review</Button> : retry ? <Button onClick={onRetry}>Try again</Button> : null}><Typography fontWeight={700}>{title}</Typography>{value}</Alert> })}</Stack> : <Alert severity="success">Everything is up to date. No action is needed.</Alert>}</>
+  return <><PageHeader title="Needs Attention" instruction="Nothing here means your work is up to date. If a warning appears, read it before continuing." />{items.length ? <Stack spacing={1.5}>{items.map(([title, value], index) => { const target = conflicts.some(item => item === value) ? conflictPackage(value) : null; const retry = value.includes('locally durable'); return <Alert key={index} severity="warning" action={target ? <Button disabled={busy} onClick={() => onResolve(target)}>Review</Button> : retry ? <Button disabled={busy} onClick={onRetry}>{busy ? 'Trying…' : 'Try again'}</Button> : null}><Typography fontWeight={700}>{title}</Typography>{value}</Alert> })}</Stack> : <Alert severity="success">Everything is up to date. No action is needed.</Alert>}</>
 }
 
-function SettingsWorkspace({ state, onConfigure, onRegisterIdentity, onSaveScanner, onSaveShared, onRollbackShared }) {
-  const [scanner, setScanner] = useState({ ...state.scannerSettings, deviceId: state.deviceId })
-  const [shared, setShared] = useState(state.sharedSettings)
+function SettingsWorkspace({ busy, state, onConfigure, onRegisterIdentity, onSaveScanner, onSaveShared, onRollbackShared }) {
+  const scannerSource = scannerDraft(state.scannerSettings, state.deviceId)
+  const sharedSource = sharedDraft(state.sharedSettings)
+  const scannerSourceKey = JSON.stringify(scannerSource)
+  const sharedSourceKey = JSON.stringify(sharedSource)
+  const [scanner, setScanner] = useState(scannerSource)
+  const [shared, setShared] = useState(sharedSource)
   const [displayName, setDisplayName] = useState(state.actorDisplayName || '')
   const [reviewing, setReviewing] = useState(false)
   const [locationDraft, setLocationDraft] = useState('')
   const [locationError, setLocationError] = useState('')
-  useEffect(() => setScanner({ ...state.scannerSettings, deviceId: state.deviceId }), [state.scannerSettings, state.deviceId])
-  useEffect(() => { setShared(state.sharedSettings); setReviewing(false) }, [state.sharedSettings])
+  useEffect(() => setScanner(JSON.parse(scannerSourceKey)), [scannerSourceKey])
+  useEffect(() => { setShared(JSON.parse(sharedSourceKey)); setReviewing(false) }, [sharedSourceKey])
   useEffect(() => setDisplayName(state.actorDisplayName || ''), [state.actorDisplayName])
   const update = (key, value) => setScanner(current => ({ ...current, [key]: value }))
   const locationList = parseLocations(shared.locations)
+  const scannerError = validateScanner(scanner)
+  const sharedError = validateShared(shared)
+  const scannerDirty = !sameSettings(scanner, scannerSource)
+  const sharedDirty = !sameSettings(shared, sharedSource)
   const commitLocation = () => {
     const result = addLocation(locationList, locationDraft)
     if (!result.ok) { setLocationError(result.error); return }
@@ -774,18 +788,19 @@ function SettingsWorkspace({ state, onConfigure, onRegisterIdentity, onSaveScann
     setLocationDraft(''); setLocationError('')
   }
   const removeLocation = value => {
+    if (locationList.length === 1) { setLocationError('Keep at least one receiving location.'); return }
     setReviewing(false)
     setShared(current => ({ ...current, locations: serializeLocations(locationList.filter(item => item !== value)) }))
   }
   return <><PageHeader title="Settings" instruction="Configure this workstation without changing routine scanning." /><Card><CardContent><Typography variant="h6">Signed-in operator</Typography><Typography color="text.secondary" sx={{ mb: 2 }}>The Windows account is detected at every startup. Register a readable name that will be written alongside the account in new audit events.</Typography><Detail label="Windows account" value={state.actor} /><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 2 }}><TextField fullWidth label="Display name" value={displayName} onChange={event => setDisplayName(event.target.value)} /><Button variant="contained" disabled={!displayName.trim()} onClick={() => onRegisterIdentity(displayName)}>Register name</Button></Stack><Divider sx={{ my: 3 }} /><Typography variant="h6">Workstation</Typography><Divider sx={{ my: 2 }} /><TextField label="Device ID" value={scanner.deviceId} onChange={event => update('deviceId', event.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))} sx={{ mb: 2 }} /><Detail label="Synchronized folder" value={state.sharedRoot || 'Not configured'} /><Button variant="outlined" sx={{ mt: 2 }} onClick={onConfigure}>Change folder</Button><Divider sx={{ my: 3 }} /><Typography variant="h6">Scanner</Typography><Typography color="text.secondary" sx={{ mb: 2 }}>These settings apply only to this workstation. Automatic mode accepts a scanner-speed burst after the configured quiet interval, and waits for multi-part 2D labels (FedEx and GS1) to finish before submitting.</Typography>
     <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} flexWrap="wrap">
       <FormControl sx={{ minWidth: 180 }}><InputLabel>Completion mode</InputLabel><Select label="Completion mode" value={scanner.completionMode} onChange={event => update('completionMode', event.target.value)}><MenuItem value="automatic">Automatic</MenuItem><MenuItem value="terminator">Terminator</MenuItem><MenuItem value="manual">Manual</MenuItem></Select></FormControl>
-      <FormControl sx={{ minWidth: 150 }}><InputLabel>Terminator</InputLabel><Select label="Terminator" value={scanner.terminator} onChange={event => update('terminator', event.target.value)}><MenuItem value="Enter">Enter / CR</MenuItem><MenuItem value="Tab">Tab</MenuItem></Select></FormControl>
-      <TextField type="number" label="Idle delay (ms)" value={scanner.idleDelayMs} onChange={event => update('idleDelayMs', Number(event.target.value))} inputProps={{ min: 80, max: 2000 }} />
-      <TextField type="number" label="Burst threshold (ms)" value={scanner.burstThresholdMs} onChange={event => update('burstThresholdMs', Number(event.target.value))} inputProps={{ min: 10, max: 500 }} />
-      <TextField type="number" label="Minimum length" value={scanner.minimumLength} onChange={event => update('minimumLength', Number(event.target.value))} inputProps={{ min: 4, max: 100 }} />
+      <FormControl disabled={scanner.completionMode === 'manual'} sx={{ minWidth: 150 }}><InputLabel>Terminator</InputLabel><Select label="Terminator" value={scanner.terminator} onChange={event => update('terminator', event.target.value)}><MenuItem value="Enter">Enter / CR</MenuItem><MenuItem value="Tab">Tab</MenuItem></Select></FormControl>
+      <TextField type="number" label="Idle delay (ms)" value={scanner.idleDelayMs} onChange={event => update('idleDelayMs', event.target.value === '' ? '' : Number(event.target.value))} inputProps={{ min: 80, max: 2000 }} />
+      <TextField type="number" label="Burst threshold (ms)" value={scanner.burstThresholdMs} onChange={event => update('burstThresholdMs', event.target.value === '' ? '' : Number(event.target.value))} inputProps={{ min: 10, max: 500 }} />
+      <TextField type="number" label="Minimum length" value={scanner.minimumLength} onChange={event => update('minimumLength', event.target.value === '' ? '' : Number(event.target.value))} inputProps={{ min: 4, max: 100 }} />
       <FormControl sx={{ minWidth: 180 }}><InputLabel>Sound feedback</InputLabel><Select label="Sound feedback" value={String(scanner.soundEnabled)} onChange={event => update('soundEnabled', event.target.value)}><MenuItem value="false">Off</MenuItem><MenuItem value="true">On</MenuItem></Select></FormControl>
-    </Stack><Button variant="contained" sx={{ mt: 2 }} onClick={() => onSaveScanner(scanner)}>Save scanner settings</Button>
+    </Stack>{scannerError && <Alert severity="error" sx={{ mt: 2 }}>{scannerError}</Alert>}<Button variant="contained" disabled={busy || !scannerDirty || !!scannerError} sx={{ mt: 2 }} onClick={() => onSaveScanner(scanner)}>{busy ? 'Saving…' : 'Save scanner settings'}</Button>
     <ScannerCalibration onRecommendation={values => setScanner(current => ({ ...current, ...values }))} />
     <Divider sx={{ my: 3 }} /><Typography variant="h6">Shared operational settings</Typography><Alert severity="warning" sx={{ my: 2 }}>Applies to all workstations after synchronization.</Alert>{state.sharedSettingsError && <Alert severity="error" sx={{ mb: 2 }}>{state.sharedSettingsError}</Alert>}
     <Stack spacing={2}>
@@ -800,11 +815,12 @@ function SettingsWorkspace({ state, onConfigure, onRegisterIdentity, onSaveScann
         </Stack>
       </Box>
       <FormControl sx={{ maxWidth: 240 }}><InputLabel>Time display</InputLabel><Select label="Time display" value={shared.timeFormat || '12h'} onChange={event => { setReviewing(false); setShared(current => ({ ...current, timeFormat: event.target.value })) }}><MenuItem value="12h">12-hour (1:30 PM)</MenuItem><MenuItem value="24h">24-hour (13:30)</MenuItem></Select></FormControl>
-      <TextField type="number" label="Pending attention threshold (minutes)" value={shared.pendingAttentionMinutes || 5} onChange={event => { setReviewing(false); setShared(current => ({ ...current, pendingAttentionMinutes: event.target.value })) }} />
+      <TextField type="number" label="Pending attention threshold (minutes)" value={shared.pendingAttentionMinutes} error={!!sharedError && !locationError} inputProps={{ min: 1, max: 1440 }} onChange={event => { setReviewing(false); setShared(current => ({ ...current, pendingAttentionMinutes: event.target.value })) }} />
       <FormControl><InputLabel>Retain raw barcode in events</InputLabel><Select label="Retain raw barcode in events" value={shared.retainRawBarcode || 'false'} onChange={event => { setReviewing(false); setShared(current => ({ ...current, retainRawBarcode: event.target.value })) }}><MenuItem value="false">No</MenuItem><MenuItem value="true">Yes</MenuItem></Select></FormControl>
     </Stack>
+    {sharedError && <Alert severity="error" sx={{ mt: 2 }}>{sharedError}</Alert>}
     {reviewing && <Alert severity="info" sx={{ mt: 2 }}>Review: locations, time display, pending threshold, and barcode-retention policy will replace the effective shared values. The prior valid version will be retained and an audit event will be written.</Alert>}
-    <Stack direction="row" spacing={1} sx={{ mt: 2 }}><Button variant="contained" onClick={() => reviewing ? onSaveShared(shared) : setReviewing(true)}>{reviewing ? 'Confirm shared changes' : 'Review shared changes'}</Button><Button onClick={onRollbackShared}>Rollback prior version</Button></Stack>
+    <Stack direction="row" spacing={1} sx={{ mt: 2 }}><Button variant="contained" disabled={busy || !sharedDirty || !!sharedError} onClick={() => reviewing ? onSaveShared(shared) : setReviewing(true)}>{busy ? 'Saving…' : reviewing ? 'Confirm shared changes' : 'Review shared changes'}</Button><Button disabled={busy} onClick={() => window.confirm('Restore the prior shared settings version for every workstation?') && onRollbackShared()}>Rollback prior version</Button></Stack>
   </CardContent></Card></>
 }
 
@@ -841,8 +857,8 @@ function ScannerCalibration({ onRecommendation }) {
   </Box>
 }
 
-function Diagnostics({ state, onRebuild, onExport }) {
-  return <><PageHeader title="Diagnostics" instruction="Technical workstation and shared-folder details for support." /><Card><CardContent><Stack spacing={2}><Detail label="Workstation" value={state.deviceId} /><Detail label="Registered operator" value={state.actorDisplayName || 'Not registered'} /><Detail label="Windows account" value={state.actor} /><Detail label="Shared root" value={state.sharedRoot || 'Not configured'} /><Detail label="Dataverse package register" value={state.packageRegisterPath || 'Not available'} /><Detail label="Shared events discovered" value={state.eventCount} /><Detail label="Session activity events" value={state.sessionEventCount} /><Detail label="Locally pending events" value={state.pendingCount} /><Detail label="Last rescan" value={formatDate(state.refreshedUtc)} /><Detail label="Malformed records" value={state.errors?.length || 0} /></Stack><Divider sx={{ my: 3 }} /><Typography variant="h6">Effective settings and source</Typography><TableContainer><Table size="small"><TableHead><TableRow><TableCell>Setting</TableCell><TableCell>Effective value</TableCell><TableCell>Source</TableCell></TableRow></TableHead><TableBody>{Object.entries(state.sharedSettings || {}).map(([key, value]) => <TableRow key={key}><TableCell>{key}</TableCell><TableCell>{value}</TableCell><TableCell>Shared operational configuration</TableCell></TableRow>)}{Object.entries(state.scannerSettings || {}).map(([key, value]) => <TableRow key={`scanner-${key}`}><TableCell>scanner.{key}</TableCell><TableCell>{String(value)}</TableCell><TableCell>Workstation preference</TableCell></TableRow>)}</TableBody></Table></TableContainer><Stack direction="row" spacing={1} sx={{ mt: 3 }}><Button variant="outlined" onClick={onRebuild}>Rebuild local projection</Button><Button variant="outlined" onClick={onExport}>Export redacted diagnostics</Button></Stack></CardContent></Card></>
+function Diagnostics({ busy, state, onRebuild, onExport }) {
+  return <><PageHeader title="Diagnostics" instruction="Technical workstation and shared-folder details for support." /><Card><CardContent><Stack spacing={2}><Detail label="Workstation" value={state.deviceId} /><Detail label="Registered operator" value={state.actorDisplayName || 'Not registered'} /><Detail label="Windows account" value={state.actor} /><Detail label="Shared root" value={state.sharedRoot || 'Not configured'} /><Detail label="Dataverse package register" value={state.packageRegisterPath || 'Not available'} /><Detail label="Shared events discovered" value={state.eventCount} /><Detail label="Session activity events" value={state.sessionEventCount} /><Detail label="Locally pending events" value={state.pendingCount} /><Detail label="Last rescan" value={formatDate(state.refreshedUtc)} /><Detail label="Malformed records" value={state.errors?.length || 0} /></Stack><Divider sx={{ my: 3 }} /><Typography variant="h6">Effective settings and source</Typography><TableContainer><Table size="small"><TableHead><TableRow><TableCell>Setting</TableCell><TableCell>Effective value</TableCell><TableCell>Source</TableCell></TableRow></TableHead><TableBody>{Object.entries(state.sharedSettings || {}).map(([key, value]) => <TableRow key={key}><TableCell>{key}</TableCell><TableCell>{value}</TableCell><TableCell>Shared operational configuration</TableCell></TableRow>)}{Object.entries(state.scannerSettings || {}).map(([key, value]) => <TableRow key={`scanner-${key}`}><TableCell>scanner.{key}</TableCell><TableCell>{String(value)}</TableCell><TableCell>Workstation preference</TableCell></TableRow>)}</TableBody></Table></TableContainer><Stack direction="row" spacing={1} sx={{ mt: 3 }}><Button disabled={busy} variant="outlined" onClick={onRebuild}>{busy ? 'Working…' : 'Rebuild local projection'}</Button><Button disabled={busy} variant="outlined" onClick={onExport}>Export redacted diagnostics</Button></Stack></CardContent></Card></>
 }
 
 function EmptyState({ message = 'No packages to display.' }) {

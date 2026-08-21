@@ -20,6 +20,11 @@ public final class EventStoreTest {
         check(receive.eventId.equals(enveloped.eventId), "unknown envelope fields ignored");
         check(Files.isRegularFile(base.resolve("local").resolve("pending").resolve(receive.eventId + ".tmp")),
                 "Pending event must remain until rediscovery");
+        Path pendingReceive = base.resolve("local").resolve("pending").resolve(receive.eventId + ".tmp");
+        check(store.pendingAttentionCount(5) == 0, "fresh pending event must remain below attention threshold");
+        Files.setLastModifiedTime(pendingReceive, java.nio.file.attribute.FileTime.fromMillis(
+                System.currentTimeMillis() - 6L * 60L * 1000L));
+        check(store.pendingAttentionCount(5) == 1, "aged pending event must cross attention threshold");
         TrackingEvent release = event("PACKAGE_RELEASED", "1Z999AA10123456784", "WS-B");
         store.append(release);
         EventStore.LoadResult loaded = store.loadAll();

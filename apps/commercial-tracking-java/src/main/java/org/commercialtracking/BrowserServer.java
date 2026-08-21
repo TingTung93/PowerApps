@@ -29,6 +29,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -172,8 +173,12 @@ public final class BrowserServer {
         value.put("errors", new ArrayList<String>(errors));
         value.put("warnings", new ArrayList<String>(warnings));
         List<String> attention = new ArrayList<String>();
-        if (store != null && store.pendingCount() > 0)
-            attention.add(store.pendingCount() + " locally durable event(s) are awaiting shared-folder finalization.");
+        int pendingAttentionMinutes = shared == null ? 5
+                : Integer.parseInt(shared.values.get("pendingAttentionMinutes"));
+        int agedPending = store == null ? 0 : store.pendingAttentionCount(pendingAttentionMinutes);
+        if (agedPending > 0)
+            attention.add(agedPending + " locally durable event(s) have awaited shared-folder finalization for at least "
+                    + pendingAttentionMinutes + " minute(s).");
         if (shared != null && shared.error.length() > 0) attention.add(shared.error);
         value.put("attention", attention);
         value.put("manifests", manifestMaps());
@@ -274,12 +279,13 @@ public final class BrowserServer {
             if (current == null || !"READY_FOR_PICKUP".equals(current.status)) {
                 throw new BadRequest("No active package awaiting pickup was found in the synchronized event view.");
             }
+            int observed = boundedInteger(request, "observedRevision", -1, -1, Integer.MAX_VALUE);
+            if (observed >= 0 && observed != current.revision)
+                throw new BadRequest("Package changed after verification. Scan it again and review the latest state.");
             if (recipientBatchRelease) {
                 if (recipient.length() == 0) throw new BadRequest("Set a recipient before starting a release batch.");
             } else {
-                int observed = boundedInteger(request, "observedRevision", -1, -1, Integer.MAX_VALUE);
-                if (observed != current.revision)
-                    throw new BadRequest("Package changed after verification. Scan it again and review the latest state.");
+                if (observed < 0) throw new BadRequest("Release requires package verification.");
             }
             event.eventType = "PACKAGE_RELEASED";
             event.status = "PICKED_UP";
@@ -333,6 +339,7 @@ public final class BrowserServer {
         response.put("location", event.location);
         response.put("recipient", event.recipient);
         response.put("occurredUtc", event.occurredUtc);
+        putShippingDetails(response, projection.find(event.trackingNumber));
         return response;
     }
 
@@ -353,6 +360,7 @@ public final class BrowserServer {
         response.put("status", current.status);
         response.put("receivedUtc", current.lastEventUtc);
         response.put("revision", current.revision);
+        putShippingDetails(response, current);
         response.put("canRelease", "READY_FOR_PICKUP".equals(current.status) && (selectedRecipient.length() > 0 || current.recipient.length() > 0));
         if (selectedRecipient.length() == 0 && current.recipient.length() == 0) response.put("blockReason", "Set a recipient before release.");
         else if (!"READY_FOR_PICKUP".equals(current.status)) response.put("blockReason", "This package is not awaiting pickup.");
@@ -398,7 +406,8 @@ public final class BrowserServer {
         String tracking = required(request, "trackingNumber");
         String recipient = required(request, "recipient");
         PackageState current = projection.find(tracking);
-        if (current == null) throw new BadRequest("Package was not found.");
+        if (current == null || !"READY_FOR_PICKUP".equals(current.status))
+            throw new BadRequest("Only an active package awaiting pickup can be assigned.");
         TrackingEvent event = manualEvent("PACKAGE_RECIPIENT_ASSIGNED", current, recipient, "Recipient assigned");
         saveAddressBook(request, recipient);
         store.append(event);
@@ -515,11 +524,23 @@ public final class BrowserServer {
         String requested = value(request, "trackingNumbers", "");
         List<PackageState> targets = new ArrayList<PackageState>();
         if (requested.length() > 0) {
+            LinkedHashSet<String> uniqueTracking = new LinkedHashSet<String>();
             for (String tracking : requested.split("\\|")) {
+                tracking = tracking.trim();
+                if (tracking.length() == 0 || !uniqueTracking.add(tracking.toUpperCase()))
+                    throw new BadRequest("Manifest selections must contain unique, non-empty tracking numbers.");
                 PackageState state = projection.find(tracking);
                 if (state == null) throw new BadRequest("Package not found: " + tracking);
                 if ("VOIDED".equals(state.status))
                     throw new BadRequest(state.trackingNumber + " is voided and cannot be added to a manifest.");
+                if (!date.equals(hostReceivedDate(state)))
+                    throw new BadRequest(state.trackingNumber + " was not received on the selected manifest date.");
+                if ("inbound".equals(type) && requestedLocation.length() > 0
+                        && !requestedLocation.equals(state.location))
+                    throw new BadRequest(state.trackingNumber + " is not at the selected receiving location.");
+                if ("custody".equals(type) && requestedRecipient.length() > 0
+                        && !requestedRecipient.equals(state.recipient))
+                    throw new BadRequest(state.trackingNumber + " is not assigned to the selected recipient.");
                 targets.add(state);
             }
         } else {
@@ -676,7 +697,7 @@ public final class BrowserServer {
                 value(request, "type", "Receiving Activity"), period,
                 timeZone, from, to, filterReportEvents(request), projection,
                 !"csv".equalsIgnoreCase(value(request, "action", "print")),
-                value(request, "columns", "time|tracking|carrier|recipient|location|status|manifest|actor|device"),
+                value(request, "columns", "time|tracking|carrier|recipient|labelRecipient|labelDestination|location|status|manifest|actor|device"),
                 value(request, "groupBy", "location"), value(request, "sortOrder", "occurred-asc"),
                 "true".equalsIgnoreCase(value(request, "includeSummary", "true")));
         Map<String, Object> response = message("Reporting extract created. No package records were changed.");
@@ -699,10 +720,17 @@ public final class BrowserServer {
             if (location.length() > 0 && !location.equals(event.location)) continue;
             if (carrier.length() > 0 && !carrier.equalsIgnoreCase(event.carrier)) continue;
             if (status.length() > 0 && (state == null || !status.equals(state.status))) continue;
-            if (recipient.length() > 0 && (state == null || !state.recipient.toLowerCase().contains(recipient.toLowerCase()))) continue;
+            if (recipient.length() > 0 && (state == null || !containsRecipient(state, recipient))) continue;
             filtered.add(event);
         }
         return filtered;
+    }
+
+    private static boolean containsRecipient(PackageState state, String query) {
+        String needle = query.toLowerCase();
+        return state.recipient.toLowerCase().contains(needle)
+                || state.consigneeName.toLowerCase().contains(needle)
+                || state.consigneeCompany.toLowerCase().contains(needle);
     }
 
     private Map<String, Object> reportRange(Map<String, String> request) {

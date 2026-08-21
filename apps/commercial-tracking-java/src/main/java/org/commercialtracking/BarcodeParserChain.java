@@ -19,7 +19,7 @@ public final class BarcodeParserChain implements BarcodeParser {
     private static final Pattern AMAZON = Pattern.compile("(?i)\\bTB[ACM][0-9A-Z]{8,}\\b");
     private static final Pattern FEDEX = Pattern.compile("(?<!\\d)(\\d{34}|\\d{22}|\\d{20}|\\d{15}|\\d{12})(?!\\d)");
     private static final Pattern DHL = Pattern.compile("(?<!\\d)\\d{10}(?!\\d)");
-    private static final Pattern ANSI_TRACKING = Pattern.compile("31Z(\\d{20,34})");
+    private static final Pattern ANSI_TRACKING = Pattern.compile("31Z(\\d{34}|\\d{22}|\\d{20}|\\d{15}|\\d{12})(?!\\d)");
     private static final Pattern WEIGHT = Pattern.compile("(?i)(\\d+(?:\\.\\d+)?)(LB|KG)");
     private static final Pattern PACKAGE_COUNT = Pattern.compile("(?<!\\d)(\\d{1,3}/\\d{1,3})(?!\\d)");
     private static final Pattern ADDRESS_NAME = Pattern.compile("(?:11Z|12Z)([A-Za-z][A-Za-z .,'-]{1,69})");
@@ -208,10 +208,18 @@ public final class BarcodeParserChain implements BarcodeParser {
         if (matcher.find()) return result(matcher.group(1), "FedEx", ParseResult.Confidence.MEDIUM, "FEDEX_LENGTH", false);
         matcher = DHL.matcher(upper);
         if (matcher.find()) return result(matcher.group(), "DHL", ParseResult.Confidence.MEDIUM, "DHL_10_DIGIT", true);
-        if (upper.matches("[A-Z0-9-]{6,40}")) {
+        if (upper.matches("\\d+")) return empty("UNSUPPORTED_NUMERIC_LENGTH");
+        if (looksLikeIncompleteCarrierIdentifier(upper)) return empty("INCOMPLETE_CARRIER_IDENTIFIER");
+        if (upper.matches("[A-Z0-9-]{8,40}")) {
             return result(upper, "Other", ParseResult.Confidence.LOW, "GENERIC", true);
         }
         return empty("NO_SUPPORTED_IDENTIFIER");
+    }
+
+    private static boolean looksLikeIncompleteCarrierIdentifier(String value) {
+        if (value.startsWith("1Z")) return true;
+        if (value.startsWith("TBA") || value.startsWith("TBC") || value.startsWith("TBM")) return true;
+        return value.matches("[A-Z]{2}\\d{1,8}(?:US)?");
     }
 
     private ParseResult classified(String tracking, Map<String, String> metadata, String source) {

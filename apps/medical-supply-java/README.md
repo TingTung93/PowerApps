@@ -28,12 +28,13 @@ Operator quick start: use your own Windows login, verify the approved OneDrive f
 
 ## Dataverse current-inventory ledger
 
-The application maintains atomic, read-only projections under `exports`. Point the externally owned
+The application maintains atomic projections under `exports`. Point the externally owned
 Power Automate flow only at `exports/active-inventory.csv`. `inactive-inventory.csv` retains closed or
 non-available lots, `history-ledger.csv` provides bounded routine history, and
 `inventory-manifest.json` records completeness, row counts, newest event time, and the active-file
 checksum. `inventory_key` is a stable, Dataverse-safe SHA-256 alternate key. The Java application has
-no Dataverse permissions, connector, credentials, or service account.
+no Dataverse permissions, connector, credentials, or service account. Authorized Power Apps writes use the
+audited `power-apps/inbox` contract described in `DATAVERSE-INVENTORY-SYNC.md`.
 
 The file is rebuilt atomically from immutable events after each successful rescan and is not rewritten
 when its content is unchanged. Treat it as an integration output: never edit it. See

@@ -1,5 +1,5 @@
 Java application release artifacts
-Generated: 2026-08-18T16:18:30Z
+Generated: 2026-08-21
 
 CommercialTracking 0.3.0-beta.2 [candidate]
   End-user/workstation: CommercialTracking-0.3.0-beta.2-workstation.zip
@@ -7,8 +7,6 @@ CommercialTracking 0.3.0-beta.2 [candidate]
   Deployment/support: CommercialTracking-0.3.0-beta.2-deployment-kit.zip
   SHA-256: 46a37167eddcace9c0d1bcc27078afab77e00313387c3b48b00e4ed8f3b2bcca
 
-MedicalSupply 0.9.0-beta.1 [candidate]
-  End-user/workstation: MedicalSupply-0.9.0-beta.1-workstation.zip
-  SHA-256: 7c51f1ffdc6d6029ad64219203f0d2e0dfc5248458de22ee9414b3a909582bd1
-  Deployment/support: MedicalSupply-0.9.0-beta.1-deployment-kit.zip
-  SHA-256: 89bdcf33533bff0e12131355621031dfd5a22b1cc346bddfefb1e328d481a4b2
+MedicalSupply 0.9.0-beta.2 [candidate]
+  End-user/workstation: MedicalSupply-0.9.0-beta.2-workstation.zip
+  SHA-256: e1bc9aee567f7cbcaa8e3ab81e867af18171f7c31a9999e1ca92e454100f4090

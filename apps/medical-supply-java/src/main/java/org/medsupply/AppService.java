@@ -22,6 +22,7 @@ public final class AppService implements AutoCloseable {
     private String refreshedUtc = "";
     private String inventoryLedgerWarning = "";
     private InventoryLedgerWriter.Publication publication;
+    private PowerAppsInterop.Result interoperability = new PowerAppsInterop.Result();
     private int historyRetentionDays = 730;
     private int historyEntriesPerLot = 50;
     private final Map<String, UdiAssemblySession> udiSessions = new LinkedHashMap<String, UdiAssemblySession>();
@@ -74,6 +75,16 @@ public final class AppService implements AutoCloseable {
         events.addAll(loaded.events);
         errors.addAll(loaded.errors);
         projection = Projection.replay(events);
+        if (errors.isEmpty()) {
+            interoperability = new PowerAppsInterop().process(store, projection);
+            errors.addAll(interoperability.warnings);
+            if (interoperability.accepted > 0) {
+                EventStore.LoadResult afterCommands = store.loadAll();
+                events.clear(); events.addAll(afterCommands.events);
+                errors.addAll(afterCommands.errors);
+                projection = Projection.replay(events);
+            }
+        }
         localDatabase.synchronize(events, projection,
                 new ReorderAdvisor.Params(config.reorderWindowDays, config.reorderLeadDays,
                         config.reorderSafetyDays, config.reorderCoverageDays));
@@ -911,6 +922,10 @@ public final class AppService implements AutoCloseable {
         value.put("reorderPath", root.resolve(AnalyticsExportWriter.REORDER).toString());
         value.put("forecastPath", root.resolve(AnalyticsExportWriter.FORECAST).toString());
         value.put("backtestPath", root.resolve(AnalyticsExportWriter.BACKTEST).toString());
+        value.put("commandInboxPath", root.resolve(PowerAppsInterop.INBOX).toString());
+        value.put("receiptPath", root.resolve(PowerAppsInterop.ROOT).resolve("receipts").toString());
+        value.put("commandsAccepted", Integer.valueOf(interoperability.accepted));
+        value.put("commandsRejected", Integer.valueOf(interoperability.rejected));
         if (publication != null) {
             value.put("activeRows", Integer.valueOf(publication.activeRows));
             value.put("inactiveRows", Integer.valueOf(publication.inactiveRows));

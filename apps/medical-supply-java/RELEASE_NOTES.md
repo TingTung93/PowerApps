@@ -1,5 +1,14 @@
 # Release Notes
 
+## 0.9.0-beta.2
+
+- Adds a credential-free, bidirectional Power Apps interoperability layer through the synchronized folder.
+- Accepts GUID-keyed product registration, receiving, issuing, and count-adjustment commands from Power Automate.
+- Converts accepted requests into normal immutable inventory events with submitting-user attribution and idempotent IDs.
+- Rejects malformed commands, inactive products, unknown lots, and issues above the latest visible balance.
+- Publishes processed/rejected command archives and machine-readable receipts for Dataverse status reconciliation.
+- Documents the Dataverse command table and serialized Power Automate inbox/receipt flow contract.
+
 ## 0.9.0-beta.1
 
 - Adds a fast, asynchronous SQLite projection database in each user's local application-data folder, keeping the

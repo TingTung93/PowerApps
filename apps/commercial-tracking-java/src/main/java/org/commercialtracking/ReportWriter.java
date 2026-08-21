@@ -28,7 +28,7 @@ public final class ReportWriter {
     public Result write(Path root, String type, String period, String timeZone, Instant from, Instant to,
                         List<TrackingEvent> events, Projection projection, boolean openDoc) throws IOException {
         return write(root, type, period, timeZone, from, to, events, projection, openDoc,
-                "time|tracking|carrier|recipient|location|status|manifest|actor|device",
+                "time|tracking|carrier|recipient|labelRecipient|labelDestination|location|status|manifest|actor|device",
                 "location", "occurred-asc", true);
     }
 
@@ -136,6 +136,8 @@ public final class ReportWriter {
         if ("tracking".equals(key)) return "Tracking Number";
         if ("carrier".equals(key)) return "Carrier";
         if ("recipient".equals(key)) return "Recipient";
+        if ("labelRecipient".equals(key)) return "Label Recipient";
+        if ("labelDestination".equals(key)) return "Label Destination";
         if ("location".equals(key)) return "Location";
         if ("status".equals(key)) return "Current Status";
         if ("manifest".equals(key)) return "Manifest ID";
@@ -149,6 +151,8 @@ public final class ReportWriter {
         if ("tracking".equals(key)) return row.event.trackingNumber;
         if ("carrier".equals(key)) return row.event.carrier;
         if ("recipient".equals(key)) return row.recipient;
+        if ("labelRecipient".equals(key)) return row.labelRecipient;
+        if ("labelDestination".equals(key)) return row.labelDestination;
         if ("location".equals(key)) return row.event.location;
         if ("status".equals(key)) return row.status;
         if ("manifest".equals(key)) return row.manifestId;
@@ -181,11 +185,25 @@ public final class ReportWriter {
         final String recipient;
         final String status;
         final String manifestId;
+        final String labelRecipient;
+        final String labelDestination;
         Row(TrackingEvent event, PackageState state) {
             this.event = event;
             recipient = state == null ? event.recipient : state.recipient;
             status = state == null ? event.status : state.status;
             manifestId = state == null ? event.manifestId : state.manifestId;
+            String consigneeName = state == null ? event.consigneeName : state.consigneeName;
+            String consigneeCompany = state == null ? event.consigneeCompany : state.consigneeCompany;
+            String consigneeAddress = state == null ? event.consigneeAddress : state.consigneeAddress;
+            String consigneePostalCode = state == null ? event.consigneePostalCode : state.consigneePostalCode;
+            labelRecipient = joined(consigneeName, consigneeCompany, " · ");
+            labelDestination = joined(consigneeAddress, consigneePostalCode, ", ");
+        }
+
+        private static String joined(String first, String second, String separator) {
+            if (first == null || first.length() == 0) return second == null ? "" : second;
+            if (second == null || second.length() == 0) return first;
+            return first + separator + second;
         }
     }
 

@@ -6,8 +6,36 @@
 replaceable current-state projection. The immutable JSON records under `events/` remain the audit and
 rebuild authority; Dataverse is a downstream operational view.
 
-Do not let people, Excel, Power Automate, or Dataverse write back to the CSV. Corrections start in the
-Medical Supply application and flow outward through a new audited event.
+Do not write back to the CSV. Power Apps changes use the command inbox described below; accepted commands
+become immutable Medical Supply events and never edit a projection in place.
+
+## Bidirectional Power Apps interoperability
+
+Power Automate reads `exports/` and writes one complete JSON command to
+`power-apps/inbox/<commandId>.json`. Use a Dataverse GUID for the ID. On refresh or startup, the desktop app
+validates the command, creates a normal audited event, moves the input to `power-apps/processed` or
+`power-apps/rejected`, and writes `power-apps/receipts/<commandId>.json` for the flow to copy back to Dataverse.
+
+```json
+{
+  "schemaVersion": 1,
+  "commandId": "790a9cf0-bf7f-4adc-9138-68d387e672a6",
+  "operation": "RECEIVE",
+  "submittedUtc": "2026-08-21T18:00:00Z",
+  "submittedBy": "operator@example.org",
+  "submittedByDisplayName": "Alex Operator",
+  "data": { "gtin": "00380740000010", "lot": "LOT-123", "expirationDate": "2027-12-31", "quantity": "10" }
+}
+```
+
+Supported operations are `REGISTER_PRODUCT`, `RECEIVE`, `ISSUE`, and `ADJUST`. Product data uses `gtin`,
+`name`, `manufacturer`, `category`, `unitPrice`, `par`, and optional `notes`. Stock operations use `gtin`,
+optional `lot`, optional ISO `expirationDate`, and `quantity`; `ISSUE` may include `reason`. Malformed input,
+unknown lots, and issues above the current balance are rejected. Correct a rejected request and use a new GUID.
+
+Create a Dataverse command table with command ID (alternate key), operation, JSON payload, submitting user/time,
+status, event ID, processed time, and error. Use a serialized flow to place Pending rows in the inbox and a
+second flow to update rows from receipts. Restrict both the folder and flows to authorized inventory users.
 
 The Java application has no Dataverse permissions, credentials, connector, or service account. Its
 integration responsibility ends when it atomically publishes CSV files into the approved

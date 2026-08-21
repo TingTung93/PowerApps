@@ -24,7 +24,9 @@ export function ScanStatus({ result, location }) {
     : s.icon === 'warning' ? <WarningAmberRounded />
     : s.icon === 'error' ? <ErrorOutlineRounded />
     : <QrCodeScannerRounded />
-  const meta = [result.occurredUtc && `${location} · ${formatDate(result.occurredUtc)}`, result.trackingNumber && `Recipient: ${result.recipient || 'Unassigned'}`].filter(Boolean).join('  ·  ')
+  const labelRecipient = [result.consigneeName, result.consigneeCompany].filter(Boolean).join(' · ')
+  const labelDestination = [result.consigneeAddress, result.consigneePostalCode].filter(Boolean).join(', ')
+  const meta = [result.occurredUtc && `${location} · ${formatDate(result.occurredUtc)}`, result.trackingNumber && `Assigned recipient: ${result.recipient || 'Unassigned'}`].filter(Boolean).join('  ·  ')
   return <Card role="status" aria-live={result.state === 'error' ? 'assertive' : 'polite'} sx={{ mb: 2, backgroundColor: s.tint, borderColor: s.ring, boxShadow: 'none' }}>
     <CardContent sx={{ display: 'flex', gap: 2, alignItems: 'flex-start', py: 2.5, minHeight: 92 }}>
       <Box aria-hidden sx={{ flexShrink: 0, width: 52, height: 52, borderRadius: '50%', display: 'grid', placeItems: 'center', backgroundColor: '#fff', border: `1px solid ${s.ring}`, color: s.fg, '& svg': { fontSize: 28 } }}>{icon}</Box>
@@ -36,6 +38,8 @@ export function ScanStatus({ result, location }) {
           <Typography className="ct-mono" sx={{ fontWeight: 700, fontSize: 18, overflowWrap: 'anywhere' }}>{result.trackingNumber}</Typography>
         </Stack>}
         {meta && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>{meta}</Typography>}
+        {labelRecipient && <Typography variant="body2" sx={{ mt: 0.5 }}><b>Label recipient:</b> {labelRecipient}</Typography>}
+        {labelDestination && <Typography variant="body2" color="text.secondary"><b>Label destination:</b> {labelDestination}</Typography>}
         {(result.trackingNumber || result.state === 'error') && <Button size="small" sx={{ mt: 1, ml: -1 }} onClick={() => navigator.clipboard?.writeText(result.trackingNumber || result.message)}>Copy {result.trackingNumber ? 'tracking number' : 'error details'}</Button>}
       </Box>
     </CardContent>

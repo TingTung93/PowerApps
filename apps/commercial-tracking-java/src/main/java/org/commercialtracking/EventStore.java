@@ -152,6 +152,17 @@ public final class EventStore {
         return count;
     }
 
+    public int pendingAttentionCount(int thresholdMinutes) {
+        long cutoff = System.currentTimeMillis() - Math.max(1, thresholdMinutes) * 60_000L;
+        int count = 0;
+        try (DirectoryStream<Path> pending = Files.newDirectoryStream(pendingRoot, "*.tmp")) {
+            for (Path path : pending) {
+                if (Files.getLastModifiedTime(path).toMillis() <= cutoff) count++;
+            }
+        } catch (IOException ignored) { }
+        return count;
+    }
+
     public void clearIndex() throws IOException { index.clear(); }
 
     private void cleanupObservedPending(Set<String> ids, List<String> errors) {
